@@ -7,6 +7,46 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
+## v0.13.7 — table layout in the flow
+
+Table decisions were re-ordered and re-measured: a table is never
+rotated as a single float again, captions no longer set widths, and
+every table gets a small, fixed amount of breathing room.
+
+- **Fit order fixed** (`table.rs`): the old ladder jumped from a
+  too-narrow column straight to `sidewaystable` whenever 13 columns
+  did not fit at `\scriptsize` — even when the text width, or one
+  size smaller upright, held the table. One ladder now measures
+  width *and* height at every rung: the `\columnwidth`, then
+  wider spans across text columns (`table*`, `\dimexpr2\columnwidth+
+  \columnsep` on a 3-column class), each at `\small` →
+  `\footnotesize` → `\scriptsize`; then a real landscape page
+  (`pdflscape`'s `landscape` environment, `[p]`, page `/Rotate 90`,
+  so it reads correctly in a viewer); only then a split across
+  page-sized floats with the header repeated.
+- **Captions wrap to the table**: the float body is a `minipage` of
+  the table's own width, so the caption is set at that width and can
+  never widen the table (`width=` narrows both together).
+- **Breathing room**: `\arraystretch` 1.12, `\extrarowheight` 1pt and
+  `\tabcolsep` 7pt / 4pt / 3pt (one notch above the old 6/3/2pt),
+  scoped so a bottom caption keeps its size. The width ruler now
+  assumes exactly the padding it emits, and the height model counts
+  the added air (`\arraystretch` × the real baselineskip +
+  `\extrarowheight` per row).
+- **Width follows need**: `[tables] span_steps` (default on) spends
+  the smallest multi-column span that fits instead of always
+  `\textwidth`; `[tables] landscape` (default on) allows or forbids
+  the landscape rung; `[tables] arraystretch` tunes the row air.
+  Existing `[spans]`/`span=` attrs keep their meaning (`wide` = up to
+  the full width).
+- **Advisor parity** (`autolayout.rs`, tables only): the shared
+  decision reports the span, the landscape page and the level, so
+  `ikat layout` and the weaver agree; `python/ikat/layout.py`
+  documents that landscape pages are decided by the weaver.
+- **Templates**: the nine shipped heads load `pdflscape`; a custom
+  head is validated to carry it when the body needs a landscape
+  table.
+
 ## v0.13.6 — 2026-11-09
 
 Submitted-manuscript fixes: tables fit the page, symbols stop failing,

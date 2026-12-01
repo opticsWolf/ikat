@@ -162,6 +162,9 @@ pub struct FloatNeeds {
     /// A display-math span wider than the column takes a full-width
     /// `strip` (M7.8) — needs the cuted package.
     pub strip: bool,
+    /// A table that fits no upright span takes a real landscape page
+    /// (`pdflscape`'s `landscape` environment) — needs `pdflscape`.
+    pub landscape: bool,
 }
 
 impl FloatNeeds {
@@ -176,6 +179,7 @@ impl FloatNeeds {
         self.graphicx |= o.graphicx;
         self.rotating |= o.rotating;
         self.strip |= o.strip;
+        self.landscape |= o.landscape;
     }
 
     /// Preamble lines, in load order.
@@ -195,6 +199,9 @@ impl FloatNeeds {
         }
         if self.strip {
             out.push("\\usepackage{cuted}".to_string());
+        }
+        if self.landscape {
+            out.push("\\usepackage{pdflscape}".to_string());
         }
         out
     }
@@ -219,6 +226,9 @@ impl FloatNeeds {
         }
         if self.graphicx {
             out.push("graphicx");
+        }
+        if self.landscape {
+            out.push("pdflscape");
         }
         out
     }
@@ -623,30 +633,64 @@ impl Default for LayoutPolicy {
     }
 }
 
-/// `[tables]` policy: portrait-fit compaction for dense tables.
+/// `[tables]` policy: how far a table may go to fit.
 ///
 /// ```toml
 /// [tables]
 /// compact_tables = false
+/// landscape = true
+/// span_steps = true
+/// arraystretch = 1.12
 /// ```
+///
+/// The fit order is fixed (the column, wider spans, a landscape page,
+/// a split); the knobs only allow or forbid rungs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tables {
-    /// Run the portrait-fit ladder (M7.5): `Compact` shrinks to
-    /// `\footnotesize` + 3pt `\tabcolsep`, `Rotate` emits
-    /// `sidewaystable(*)` when portrait cannot hold the table at
-    /// any readable size. Off by default: auto-changing fonts and
-    /// rotating pages is a manuscript-level policy choice, and the
-    /// frozen paper track (58 accepted mild overfulls) must weave
-    /// byte-identically. The auto-layout notes always measure the
-    /// ladder and name the fix either way.
+    /// Run the width/height ladder even when no cell overflows:
+    /// `Compact` shrinks to `\footnotesize`, `Tiny` to `\scriptsize`
+    /// (both upright). Off by default: auto-changing fonts is a
+    /// manuscript-level policy choice, and the frozen paper track
+    /// (58 accepted mild overfulls) must weave byte-identically.
+    /// The auto-layout notes always measure the ladder and name the
+    /// fix either way.
     #[serde(default)]
     pub compact_tables: bool,
+    /// A table no upright span can hold takes a dedicated landscape
+    /// page (`pdflscape`) instead of a rotated `sidewaystable`. On
+    /// by default — a landscape page reads correctly in a viewer,
+    /// a rotated float does not. Off forbids the rung: the table
+    /// goes straight to the split across pages.
+    #[serde(default = "tables_true")]
+    pub landscape: bool,
+    /// Step through multi-column spans (`\dimexpr2\columnwidth+
+    /// \columnsep`, ...) before the full text width, so a 3-column
+    /// template spends two columns when two suffice. Off jumps from
+    /// one column straight to `\textwidth` (the pre-0.13.7 shape).
+    #[serde(default = "tables_true")]
+    pub span_steps: bool,
+    /// Row stretch inside tables (`\arraystretch`): 1.0 is LaTeX's
+    /// cramped default, 1.12 opens the rows without turning airy.
+    /// The height model scales with it, so a roomier table promotes
+    /// or splits at the same real height.
+    #[serde(default = "tables_arraystretch")]
+    pub arraystretch: f64,
+}
+
+fn tables_true() -> bool {
+    true
+}
+fn tables_arraystretch() -> f64 {
+    crate::table::ARRAY_STRETCH
 }
 
 impl Default for Tables {
     fn default() -> Self {
         Self {
             compact_tables: false,
+            landscape: tables_true(),
+            span_steps: tables_true(),
+            arraystretch: tables_arraystretch(),
         }
     }
 }

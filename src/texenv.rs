@@ -147,6 +147,10 @@ pub fn probe_and_tlmgr(name: &str) -> (String, String) {
         "natbib" => ("natbib.sty", "natbib"),
         // cuted.sty ships inside the sttools bundle, not a `cuted` package.
         "cuted" => ("cuted.sty", "sttools"),
+        // lscape.sty ships inside the graphics bundle; pdflscape is
+        // its own (tiny) package and is what landscape tables use.
+        "lscape" => ("lscape.sty", "graphics"),
+        "pdflscape" => ("pdflscape.sty", "pdflscape"),
         "article" | "report" | "book" | "letter" => {
             return (format!("{name}.cls"), "latex".to_string());
         }

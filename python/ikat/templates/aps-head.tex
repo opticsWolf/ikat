@@ -17,6 +17,10 @@
 % ("Extra \\or" at \end{tabularx}); use plain tabular for tables.
 % A body containing tabularx fails validation naming it.
 \usepackage{graphicx}
+% Landscape table pages: a table no upright span can hold is
+% set on a rotated page the reader can read (never a
+% sidewaystable float).
+\usepackage{pdflscape}
 \usepackage{tikz}
 \usetikzlibrary{shapes.geometric,arrows.meta,positioning}
 \usepackage{pgfplots}

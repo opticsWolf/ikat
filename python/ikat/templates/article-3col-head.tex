@@ -10,6 +10,11 @@
 %   table = "column"
 %   default = "column"
 %
+% A table wider than one multicol column has no legal float here: the
+% ladder would have to reach `table*`. Keep the fit ladder out of it
+% with `[layout] auto_adapt = false` (and let `ikat layout` name the
+% tables that overflow).
+%
 % Tokens {{{title}}} {{{author}}} {{{thanks}}} are filled from the build.
 \documentclass[11pt]{article}
 \usepackage[margin=0.6in]{geometry}
@@ -18,6 +23,7 @@
 \usepackage{textcomp}
 \usepackage{amsmath,amssymb}
 \usepackage{tabularx}
+\usepackage{pdflscape}
 \usepackage{graphicx}
 \usepackage{multicol}
 \usepackage{etoolbox}

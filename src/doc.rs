@@ -11,7 +11,7 @@ use crate::esc::inline;
 use crate::mathwidth::display_math_width_cm;
 use crate::md::MdKind;
 use crate::mermaid::flowchart_to_tikz_impl;
-use crate::table::table_block;
+use crate::table::{table_block, TableFit};
 
 /// One mermaid fence, in source order.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -724,6 +724,9 @@ pub fn tex_extra_packages(tex: &str) -> Vec<String> {
     if tex.contains("sidewaystable") {
         out.push("\\usepackage{rotating}".to_string());
     }
+    if tex.contains("\\begin{landscape}") {
+        out.push("\\usepackage{pdflscape}".to_string());
+    }
     if tex.contains("\\begin{strip}") {
         out.push("\\usepackage{cuted}".to_string());
     }
@@ -1218,9 +1221,20 @@ pub fn convert(
                 let tspan = tattrs.span.unwrap_or_else(|| cfg.spans.for_kind("table"));
                 let tpos = tattrs.pos.unwrap_or(cfg.floats.pos_default);
                 let caption_top = tattrs.captionpos.map(|c| c == CaptionPos::Top).unwrap_or(true);
-                // Portrait spans in cm for the compaction ladder: the
-                // layout policy carries the class geometry, so custom
-                // classes compact against their own widths.
+                // Portrait geometry for the fit ladder: the layout
+                // policy carries the class's own column/text/text
+                // heights, so custom classes fit against their own
+                // measure, and the class column count lets a table
+                // span two of three columns when two suffice.
+                let fit = TableFit {
+                    col_cm: cfg.layout.column_cm,
+                    text_cm: cfg.layout.textwidth_cm,
+                    textheight_cm: cfg.layout.textheight_cm,
+                    columns: cfg.document.columns,
+                    arraystretch: cfg.tables.arraystretch,
+                    landscape: cfg.tables.landscape,
+                    span_steps: cfg.tables.span_steps,
+                };
                 let (tab, n) = table_block(
                     &rows,
                     caption,
@@ -1230,11 +1244,9 @@ pub fn convert(
                     tpos,
                     caption_top,
                     tattrs.width.as_deref(),
-                    cfg.layout.column_cm,
-                    cfg.layout.textwidth_cm,
+                    fit,
                     cfg.tables.compact_tables,
                     cfg.layout.here_max_cm,
-                    cfg.layout.textheight_cm,
                     cfg.layout.auto_adapt,
                     &mut notes,
                     line,
@@ -2050,19 +2062,24 @@ mod tests {
     }
 
     #[test]
-    fn rotated_table_pulls_rotating_package() {
-        // 13 unbreakable columns: portrait cannot hold them.
-        let head = "| L |".to_string() + &"| -0.319(0.224) |".repeat(12);
+    fn landscape_table_pulls_pdflscape_not_rotating() {
+        // 13 numeric columns whose cells no upright span holds: the
+        // table takes a real landscape page (pdflscape), never a
+        // rotated `sidewaystable`.
+        let head = "| L |".to_string() + &"| -0.12345678 |".repeat(12);
         let sep = "|---|".to_string() + &"|---|".repeat(12);
-        let md = format!("# T\n\n## 1. A\n\n%% table\n\n{head}\n{sep}\n| d | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |\n");
+        let row = "| d |".to_string() + &"| -0.12345678 |".repeat(12);
+        let md = format!("# T\n\n## 1. A\n\n%% table\n\n{head}\n{sep}\n{row}\n");
         let mut s = spec();
         s.table_captions = vec!["W.".into()];
         s.diagrams.clear();
         let r = build_document(&md, "[tables]\ncompact_tables = true\n", &s).unwrap();
-        // Column span promotes to wide before rotating: the 13
-        // unbreakable columns cannot live in 8.9cm at any size.
-        assert!(r.tex.contains("\\begin{sidewaystable*}[p]"), "rotates wide");
-        assert!(r.tex.contains("\\usepackage{rotating}"), "package follows needs");
+        assert!(r.tex.contains("\\begin{landscape}"), "landscape page: {}", r.tex);
+        assert!(r.tex.contains("\\end{landscape}"), "closed: {}", r.tex);
+        assert!(r.tex.contains("\\begin{table*}[p]"), "own page: {}", r.tex);
+        assert!(!r.tex.contains("sideways"), "never rotated: {}", r.tex);
+        assert!(r.tex.contains("\\usepackage{pdflscape}"), "package follows needs");
+        assert!(!r.tex.contains("\\usepackage{rotating}"), "no rotating package");
     }
 
     #[test]

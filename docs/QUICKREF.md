@@ -102,28 +102,26 @@ Fraction `width` scales TikZ coordinates, not text (no `transform
 shape`): labels stay full-size, so leave air around them.
 `[floats]` tuning (fractions, counters, `barrier_sections`,
 `barrier_before_refs`) emits only when non-default.
-`[tables] compact_tables` (default off) runs the portrait-fit
-ladder: the widest whitespace-delimited token per table decides.
-`Fit` keeps `\small`; `Compact` steps to `\footnotesize` + 3pt
-`\tabcolsep`; `Tiny` steps to `\scriptsize` + 2pt padding but stays
-portrait (PLOS-original density for dense regression tables);
-`Rotate` emits `sidewaystable(*)` (own page) in `\scriptsize` +
-2pt, sized against `\textheight`. A column table the portrait
-column cannot hold promotes to `wide` first; a stacked table too
-tall to pin in-flow promotes wide + top instead of overflowing
-the column. Tokens measure narrow-aware (digits/punctuation at
-0.85 weight). No hyphenation discount: IEEEtran sets
-`\hyphenpenalty=750`, so plain words effectively never break —
-every run binds, exactly as measured.
-Before deciding, the ladder stacks estimate/SE cells
-(`0.080***(0.015)` → estimate over `(0.015)` via `\newline`,
-PLOS-original style): the break halves the longest token, so 7-col
-regression tables fit portrait at full size and rotated 13-col
-tables gain headroom. Only trailing digit-bearing paren groups
-split; stars stay with the estimate, prose notes stay single-line.
-Off keeps every table byte-identical (the frozen paper track
-carries accepted mild overfulls); the auto-layout notes always
-measure the ladder and name the opt-in when it is off.
+`[tables]` owns the fit knobs. The order is fixed, smallest step
+first: the single `\columnwidth` (`\small`), then a wider span
+across text columns (`table*`, `\dimexpr2\columnwidth+\columnsep`
+on a 3-column class), each stepping `\small` -> `ootnotesize` ->
+`\scriptsize`; then a real landscape page (`pdflscape`'s
+`landscape` environment, `[p]`), which reads correctly in a viewer;
+and only then a split across page-sized floats with the header
+repeated. A table is never rotated as a single float and never set
+wider than the span it needs.
+`compact_tables` (default off) runs the font ladder even when
+nothing overflows; `landscape` (default on) allows the landscape
+rung; `span_steps` (default on) steps through intermediate
+multi-column spans; `arraystretch` (default 1.12) sets the row air.
+Every level emits its own small padding — `\arraystretch`,
+`\extrarowheight` 1pt, and `	abcolsep` 7pt / 4pt / 3pt — so rows
+breathe without turning airy, and the caption lives in a `minipage`
+of the table's own width so it wraps to the table instead of
+setting it. Long prose cells wrap (X columns); every decision lands
+in `BuildResult.notes`; the auto-layout notes name the opt-in
+(`compact_tables`) when a table sets tight at its declared span.
 `barrier_before_refs` (default off) flushes pending floats ahead
 of `\bibliography`: without it, end-queued floats spill into/past
 `References` (bio-medsea's Figs 7-14 landed after it). Opt-in so

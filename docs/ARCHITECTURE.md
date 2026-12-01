@@ -184,13 +184,22 @@ argument structs.
 
 - `table.rs`: pipe tables → `tabularx` with per-table column
   specs (the appendix `Xcl` style), caption registry, TABLE
-  numbering, and the two fit ladders: **width** (longest
-  hyphen-separated fragment vs the column share → `\footnotesize`,
-  `\scriptsize`, `table*`, `sidewaystable`) and **height** (wrapped
-  lines × the level's real baselineskip vs the page budget → step
-  down, promote to `table*`, or split across page-sized floats with
-  the header repeated). Both feed `BuildResult.notes`; a table that
-  fits passes through untouched.
+  numbering, and one fit ladder that measures **width** (longest
+  hyphen-separated fragment vs the column share) and **height**
+  (wrapped lines × the level's real baselineskip × `\arraystretch`
+  vs the budget) at every rung: the `\columnwidth`, then wider
+  spans across text columns (`table*`, `\dimexpr2\columnwidth+
+  \columnsep`), each at `\small` → `\footnotesize` →
+  `\scriptsize`; then a dedicated landscape page
+  (`pdflscape`, `[p]`) where the text height is the width; and only
+  then a split across page-sized floats with the header repeated.
+  A table is never rotated as a single float. The emitted table is
+  the width of the span it needs, wrapped in a `minipage` of that
+  width so the caption wraps to the table and cannot set it, with a
+  fixed small padding (`\arraystretch`, `\extrarowheight` 1pt,
+  `\tabcolsep` 7/4/3pt by level) that the rulers assume exactly.
+  Decisions feed `BuildResult.notes`; a table that fits passes
+  through with its declared shape.
 - `esc.rs`: the Unicode→LaTeX map, `$…$` math protection (math
   passes through untouched), code/emphasis spans, IEEE section-
   number stripping. Custom and kept even if the block parser ever
