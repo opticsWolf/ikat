@@ -7,6 +7,41 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
+## Unreleased — diagram collision pass
+
+Nodes, node labels and edge labels no longer overlap in generated
+diagrams; the flow keeps its direction and shared rows/columns stay
+shared.
+
+- **Bounding boxes for every placed element**: nodes from the real
+  label width (`layout::box_half_w`, floored at the old 1.7cm
+  estimate), edge labels from their text plus the knockout padding
+  (`label_half_w`). Routing, collision and measurement share one
+  model.
+- **Deterministic overlap pass** (`layout::separate_ranks`, after
+  placement, before emit): within a rank, siblings are pushed apart
+  along the cross axis by the overlap plus a 0.4cm gap, the rank is
+  re-centred on its own centre, and coordinates snap to the printed
+  0.1cm grid; the rank axis never moves. Separation-only and bounded
+  (three passes, fixed order, no randomness), so a clear rank is
+  byte-identical — proved by a before/after sweep over all 61
+  diagram fences in the repo: only the three that overlapped change.
+- **Edge-label nudge** (`layout::label_slot`): the `midway,above`
+  slot is tried first, then fifteen grid-safe slots (below the line,
+  then along it); exhaustion warns in `notes` and keeps the midpoint.
+- **Sequence diagrams** place their participant columns through the
+  same pass, so `alt`/`else` boxes now span the columns they end up
+  over.
+- **Measurement follows the growth** (`measure_tikz`): the placed
+  boxes set the width when they beat the coordinate span plus
+  margins, so auto-adapt sizes the wider diagram instead of clipping
+  it. Clean diagrams measure exactly as before.
+- **Bug fixed**: `placed_label_node` emitted its `\node … at (x,y)`
+  without the terminating semicolon, so TikZ refused the whole
+  picture ("Did you forget a semicolon?") — found by rendering the
+  demo PDFs; a rerouted-edge label was enough to hit it.
+- Tests: 228 cargo (was 212), 141 pytest, plus before/after demo
+  PDFs in `examples/standalone/out/{before,after}/`.
 ## v0.13.6 — 2026-11-09
 
 Submitted-manuscript fixes: tables fit the page, symbols stop failing,
