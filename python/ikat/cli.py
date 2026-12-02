@@ -9,8 +9,8 @@
     ikat templates | ikat template NAME [--show-preset]
     ikat skeletons | ikat skeleton NAME
     ikat flowchart [FILE|-]                       # mermaid -> tikzpicture
-    ikat barchart [FILE|-] [--preset P] [--legend WORD]
-    ikat lineplot [FILE|-] [--preset P] [--legend WORD]
+    ikat barchart [FILE|-] [--preset P] [--legend WORD] [--width W]
+    ikat lineplot [FILE|-] [--preset P] [--legend WORD] [--width W]
     ikat standalone MD [--out fig.pdf] [--engine E]
     ikat skills list | show NAME | install [--dest DIR…] [--project]
                                      [--skill NAME…] [--force]
@@ -28,6 +28,23 @@ from pathlib import Path
 
 import ikat
 from ikat import BuildSpec, DiagramEntry, spec_from_dict
+
+
+def _plot_width(value) -> float | None:
+    """`fill`/None keeps the emitter default; else a \linewidth fraction.
+
+    The range gate lives in the Rust emitters too: this one exists so a
+    typo fails with the keyword set on the surface the user typed it on.
+    """
+    if value is None or str(value).strip().lower() in ("", "fill"):
+        return None
+    try:
+        frac = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"width must be fill|0.2..1.0, got {value!r}") from None
+    if not 0.2 <= frac <= 1.0:
+        raise ValueError(f"width must be fill|0.2..1.0, got {value!r}")
+    return frac
 
 
 def _spec_from_json(path: str | None) -> BuildSpec:
@@ -259,7 +276,7 @@ def _read_payload(a: argparse.Namespace) -> dict:
 
 
 def _preset_tikz(a: argparse.Namespace) -> str:
-    """Render `--preset` JSON (file or stdin); `--legend` overrides its key."""
+    """Render `--preset` JSON (file or stdin); `--legend`/`--width` override its keys."""
     from ikat import preset_to_tikz
 
     raw = sys.stdin.read() if a.preset == "-" else Path(a.preset).read_text(encoding="utf-8")
@@ -271,6 +288,12 @@ def _preset_tikz(a: argparse.Namespace) -> str:
         raise ValueError("preset must be a JSON object")
     if a.legend:
         data["legend"] = a.legend
+    if a.width:
+        width = _plot_width(a.width)
+        if width is None:
+            data.pop("width", None)  # `fill`: the emitter default
+        else:
+            data["width"] = width
     try:
         return preset_to_tikz(json.dumps(data))
     except ValueError as e:
@@ -298,6 +321,7 @@ def cmd_barchart(a: argparse.Namespace) -> int:
         p["maxs"],
         tuple(refline) if refline else None,
         a.legend or p.get("legend", "auto"),
+        _plot_width(a.width or p.get("width")),
     )
     sys.stdout.write(tikz + "\n")
     return 0
@@ -321,6 +345,7 @@ def cmd_lineplot(a: argparse.Namespace) -> int:
         p["yss"],
         p["errs"],
         a.legend or p.get("legend", "auto"),
+        _plot_width(a.width or p.get("width")),
     )
     sys.stdout.write(tikz + "\n")
     return 0
@@ -451,21 +476,25 @@ def build_parser() -> argparse.ArgumentParser:
         "barchart",
         help="grouped bar chart -> tikzpicture on stdout (JSON payload: "
         "title, ylabel, group_labels, series_names, values, mins, maxs; "
-        "optional log_y, refline [x0,x1,y,label], legend)",
+        "optional log_y, refline [x0,x1,y,label], legend, width)",
     )
     bc.add_argument("file", nargs="?", default=None, help="JSON file or - for stdin")
     bc.add_argument("--preset", default=None, help="preset JSON file or - for stdin (conflicts with FILE)")
     bc.add_argument("--legend", default=None, help="position keyword (overrides payload)")
+    bc.add_argument("--width", default=None, metavar="W",
+                    help="fill (default) or a fraction of \\linewidth, 0.2..1.0")
     bc.set_defaults(func=cmd_barchart)
 
     lp = sub.add_parser(
         "lineplot",
         help="line plot -> tikzpicture on stdout (JSON payload: "
-        "title, xlabel, ylabel, xs, names, yss, errs; optional legend)",
+        "title, xlabel, ylabel, xs, names, yss, errs; optional legend, width)",
     )
     lp.add_argument("file", nargs="?", default=None, help="JSON file or - for stdin")
     lp.add_argument("--preset", default=None, help="preset JSON file or - for stdin (conflicts with FILE)")
     lp.add_argument("--legend", default=None, help="position keyword (overrides payload)")
+    lp.add_argument("--width", default=None, metavar="W",
+                    help="fill (default) or a fraction of \\linewidth, 0.2..1.0")
     lp.set_defaults(func=cmd_lineplot)
 
     s = sub.add_parser("standalone", help="one mermaid/chart fence -> figure PDF")

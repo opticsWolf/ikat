@@ -1,14 +1,15 @@
 \begin{tikzpicture}
 \begin{axis}[
+  width=\linewidth, ymin=0.2723, ymax=181.0329,
   title={Branch cost is ancestry, not divergence},
   ylabel={latency (ms, log, scale 3)},
   ybar, bar width=0.32,
-  enlarge x limits=0.25,
+  enlarge x limits=0.25, enlarge y limits=false,
   ymode=log, log origin=infty,
   xtick=data,
   x tick label style={rotate=45,anchor=east},
   xticklabels={{R1},{R3},{Q2},{Q3}},
-  legend style={at={(0.5,-0.18)},anchor=north,legend columns=-1,font=\footnotesize},
+  legend style={at={(0.5,-0.14)},anchor=north,legend columns=-1,font=\footnotesize},
   error bars/y dir=both, error bars/y explicit,
 ]
   \addplot+[error bars/.cd,y explicit] coordinates {
@@ -25,7 +26,8 @@
     (4,66.205 ) +- (9.231,8.232 )
   };
   \addlegendentry{branch (audit)}
-  \draw[dashed] (axis cs:3.8,59.627) -- (axis cs:4.2,59.627) node[above,font=\footnotesize] {zero-write fork};
+  \draw[dashed] (axis cs:3.8,59.627) -- (axis cs:4.2,59.627);
+  \node[anchor=south east,font=\footnotesize,inner sep=1pt] at (axis cs:4.2,83.2872) {zero-write fork};
 \end{axis}
+\node[anchor=north west,align=left,font=\footnotesize,text=black!85,inner sep=0pt,outer sep=0pt,text width=\linewidth] at ([yshift=-3pt]current bounding box.south west) {PRELIMINARY — non-reference hardware; medians of 5, bars show min/max. First readings, not reference figures (paper §5).};
 \end{tikzpicture}
-{\footnotesize PRELIMINARY — non-reference hardware; medians of 5, bars show min/max. First readings, not reference figures (paper §5).\par}

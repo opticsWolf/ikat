@@ -9,7 +9,7 @@
 
 use serde::Deserialize;
 
-use crate::plot::{self, LegendPos};
+use crate::plot::{self, LegendPos, PlotWidth};
 
 /// One preset document. Kind-specific fields are all optional at
 /// the type level so a missing one yields a serde error naming the
@@ -23,6 +23,10 @@ struct Preset {
     ylabel: String,
     #[serde(default)]
     legend: String,
+    /// Axis width as a fraction of `\linewidth` (absent = fill the
+    /// space the float gives, label room reserved inside it).
+    #[serde(default)]
+    width: Option<f64>,
     #[serde(default)]
     footnote: Option<String>,
     // bar
@@ -58,14 +62,25 @@ fn esc_prose(s: &str) -> String {
         .replace('_', "\\_")
 }
 
-fn with_footnote(mut tikz: String, footnote: &Option<String>) -> Result<String, crate::error::Error> {
-    if let Some(f) = footnote {
-        // Unicode gate (probe #2): footnotes reach TeX verbatim.
-        crate::unicode::check_data(f)?;
-        // Combining folds + precomposed extras (probe follow-up).
-        let prose = crate::unicode::transliterate_extra(&esc_prose(f)).into_owned();
-        tikz.push_str(&format!("{{\\footnotesize {}\\par}}\n", prose));
-    }
+fn with_footnote(
+    mut tikz: String,
+    footnote: &Option<String>,
+    width: PlotWidth,
+) -> Result<String, crate::error::Error> {
+    let Some(f) = footnote else { return Ok(tikz) };
+    // Unicode gate (probe #2): footnotes reach TeX verbatim.
+    crate::unicode::check_data(f)?;
+    // Combining folds + precomposed extras (probe follow-up).
+    let prose = crate::unicode::transliterate_extra(&esc_prose(f)).into_owned();
+    // Inside the picture, as a node: a note appended after
+    // `\end{tikzpicture}` is cropped away by the standalone
+    // `preview` build every plot goes through, and when it survives
+    // it lands a whole paragraph below the axis instead of a gap
+    // under the tick labels (`plot::note_node`).
+    let close = tikz
+        .rfind("\\end{tikzpicture}")
+        .ok_or_else(|| crate::error::Error::data("preset: emitter output has no tikzpicture", String::new()))?;
+    tikz.insert_str(close, &plot::note_node(width, &prose));
     Ok(tikz)
 }
 
@@ -80,6 +95,13 @@ pub fn preset_to_tikz(src: &str) -> Result<String, crate::error::Error> {
             msg: format!("preset legend: {}", e.msg),
             ..e
         })?;
+    let width = match p.width {
+        Some(f) => PlotWidth::from_frac(f).map_err(|e| Error {
+            msg: format!("preset width: {}", e.msg),
+            ..e
+        })?,
+        None => PlotWidth::FILL,
+    };
     match p.kind.as_str() {
         "bar" => {
             if p.group_labels.is_empty() || p.series_names.is_empty() {
@@ -121,8 +143,9 @@ pub fn preset_to_tikz(src: &str) -> Result<String, crate::error::Error> {
                 &p.maxs,
                 p.refline,
                 legend,
+                width,
             )?;
-            Ok(with_footnote(tikz, &p.footnote)?)
+            Ok(with_footnote(tikz, &p.footnote, width)?)
         }
         "line" => {
             if p.xs.is_empty() || p.series_names.is_empty() {
@@ -162,8 +185,9 @@ pub fn preset_to_tikz(src: &str) -> Result<String, crate::error::Error> {
                     ));
                 }
             }
-            let tikz = plot::lineplot(&p.title, &p.xlabel, &p.ylabel, &p.xs, &series, legend)?;
-            Ok(with_footnote(tikz, &p.footnote)?)
+            let tikz =
+                plot::lineplot(&p.title, &p.xlabel, &p.ylabel, &p.xs, &series, legend, width)?;
+            Ok(with_footnote(tikz, &p.footnote, width)?)
         }
         other => Err(Error::data(
             format!("preset: kind must be bar|line, got {other:?}"),
@@ -246,10 +270,40 @@ mod tests {
     }
 
     #[test]
-    fn footnote_appends_group() {
+    fn footnote_lands_inside_the_picture() {
         let mut v: serde_json::Value = serde_json::from_str(&bar_src()).unwrap();
         v["footnote"] = serde_json::json!("source: build.py & grep");
         let got = preset_to_tikz(&v.to_string()).unwrap();
-        assert!(got.contains("{\\footnotesize source: build.py \\& grep\\par}"));
+        // A note appended after `\end{tikzpicture}` is cropped away by
+        // the standalone `preview` build and lands a paragraph below
+        // the axis when it survives: it is a node inside the picture,
+        // at the caption size, near-black, 3pt under the tick labels.
+        assert!(
+            got.contains("\\node[anchor=north west,align=left,font=\\footnotesize,text=black!85"),
+            "{got}"
+        );
+        assert!(got.contains("yshift=-3pt"), "{got}");
+        assert!(got.contains("{source: build.py \\& grep};"), "{got}");
+        assert!(
+            got.find("source: build.py").unwrap() < got.find("\\end{tikzpicture}").unwrap(),
+            "note inside the picture: {got}"
+        );
+    }
+
+    #[test]
+    fn width_key_rides_the_axis_and_the_note() {
+        let mut v: serde_json::Value = serde_json::from_str(&bar_src()).unwrap();
+        v["footnote"] = serde_json::json!("note");
+        let fill = preset_to_tikz(&v.to_string()).unwrap();
+        assert!(fill.contains("width=\\linewidth, ymin="), "{fill}");
+        assert!(fill.contains("text width=\\linewidth"), "{fill}");
+        v["width"] = serde_json::json!(0.8);
+        let narrow = preset_to_tikz(&v.to_string()).unwrap();
+        assert!(narrow.contains("width=0.8\\linewidth,"), "{narrow}");
+        assert!(narrow.contains("text width=0.8\\linewidth"), "{narrow}");
+        v["width"] = serde_json::json!(1.4);
+        let err = preset_to_tikz(&v.to_string()).unwrap_err();
+        assert!(err.msg.contains("preset width"), "names the key: {err}");
+        assert!(err.msg.contains("fraction of \\linewidth"), "{err}");
     }
 }

@@ -150,29 +150,55 @@ formatted plain-decimal (4 significant decimals max, no trailing
 zeros, no scientific notation); tick labels are TeX-escaped
 (`$\sim$` for approximations, never `~`).
 
-**Legend placement** (`LegendPos`) is the module's second job.
-Seven keywords: `auto` (default), `below`, four inside corners,
-`outside-right`. `auto` tries the corners in top-left, top-right,
-bottom-right, bottom-left order, testing each candidate box
-against the drawn data — polyline plus error-bar segments for
-lines (orientation-test segment intersection), whole-slot bar
-rects up to the whisker top for bars (log-mapped for log-y, which
-is what the eye sees), plus the refline — on visual ranges that
-deliberately overestimate pgfplots' padding, so verdicts stay
-conservative. Boxes are 30%-by-25% of the ranges: oversized on
-purpose, so "free" really means empty. All four occupied, or a
-degenerate range (single point), falls back to the under-axis
-row, which clears tick labels by construction. Inside corners
-cannot touch axis labels — labels live outside the axis box.
-Unknown words fail naming the full set.
+**Width** (0.13.7): every plot is sized by `width=` against the
+surrounding `\linewidth` (`PlotWidth`), never by a fixed dimension.
+pgfplots' `width` covers the whole axis description, so the y label
+and the tick labels are reserved *inside* it and the box takes what is
+left: a plot in a `figure` fills the column, in a `figure*` the text
+block — no emitter-side glyph guess, and no `240pt` default leaving
+empty room beside it. The one thing pgfplots cannot measure is the 45°
+rotation of the categorical tick labels: the leftmost one hangs
+down-left past the box, so that diagonal is estimated and taken off
+the width (`rot_label_reserve_cm`), which is what keeps the picture
+inside the space it was given. Y limits are written explicitly
+(`data ± 10%`, pgfplots' own default, measured on a probe) so the
+drawn axis *is* the box the collision model tested; a refline label
+reserves one label row of air above the data by solving
+`dy = D / (1 - k)` rather than iterating.
+
+**Legend and refline label placement** (`LegendPos`, `LabelSlot`) is
+the module's second job, and one rule covers both: bars, whiskers, the
+legend box and the refline label are boxes, and no two may intersect.
+`auto` tries the four inside corners in top-left, top-right,
+bottom-right, bottom-left order at the legend's *measured* size (one
+row per series, the widest entry's glyphs plus a sample line) — a
+one-row legend fits the top padding band, a two-row legend usually
+needs a corner with headroom and falls to the under-axis row, whose
+drop is computed from the longest rotated tick label (the fixed `0.18`
+landed inside the labels). The refline label is placed *first*
+(against bars and whiskers only: it has the fewest homes) and an
+`auto` legend then treats it as one more obstacle; a caller-pinned
+corner legend is placed first instead and the label dodges it. Slots,
+in order: above the line at its right end, at its left end, then a
+"shelf" lifted above whatever the text would cross (the case that made
+"zero-write fork" sit on the bars), then under the line, then the
+middle — every candidate is a real box test on visual ranges
+(log-mapped for log-y: what the eye compares). When every slot is
+taken, the inside slot with the least overlap wins, so a label is
+never clipped away. Unknown legend words fail naming the full set.
 
 **Presets** (`preset.rs`, Phase A.1): benchmark JSON in,
 `tikzpicture` out. The schema wraps what the showcase `build.py`
 assembled by hand — `kind` (`bar`|`line`), `title`, `ylabel`
 (+ `xlabel`), shared `series_names`, bar fields `group_labels`
 `values`/`mins`/`maxs` (+ `log_y`, `refline`), line fields `xs`
-`yss`/`errs`, optional `legend` and `footnote` (rendered
-`{\footnotesize …\par}` after the picture). Validation is
+`yss`/`errs`, optional `legend`, `width` (a fraction of
+`\linewidth`; absent = fill) and `footnote`. The footnote is a TikZ
+node *inside* the picture — `footnotesize`, `black!85`, 3pt under the
+lowest drawn edge (the rotated tick labels), as wide as the plot:
+appended after `\end{tikzpicture}` it was cropped away by the
+standalone `preview` build and otherwise landed a whole paragraph
+below the axis. Validation is
 strict: rectangular series, `min ≤ value ≤ max` elementwise, `xs`
 strictly increasing — violations name the key, never a bare serde
 dump. Filesystem rule holds: Rust parses strings, Python
@@ -293,9 +319,13 @@ of subset errors since 0.13.3 — with lines), measures each float, and returns 
 Measurement sources: diagrams scan their own emitted TikZ
 (`tikz_bbox` over `(x,y)` numerics — node ids and `axis cs:`
 skipped), padded by the `layout::node_box` halves (1.7/0.45) plus
-edge-label air; plots use pgfplots default geometry constants
-(the emitters set no dims); tables use row count × `\small`
-pitch and widest-cell-per-column × per-char width; precompiled
+edge-label air; a preset plot has no natural width (it fills
+`\linewidth`), so its estimate is the column itself plus a height
+from the emitters' measured aspect and the rows they stack outside
+the box (under-axis legend, source note, rotated tick labels) — and
+it suggests `force` with no `width=`, since a filled plot has nothing
+to shrink; tables use row count × `\small` pitch and
+widest-cell-per-column × per-char width; precompiled
 pictures and external plot PDFs are unmeasurable and keep hand
 attrs. Policy (`[layout]`, new `LayoutPolicy` in `config.rs`):
 pre-empt non-lead content over `page_frac` of the text height to

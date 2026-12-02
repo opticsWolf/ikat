@@ -53,11 +53,15 @@ def standalone(tikz: str) -> str:
     # Tight page: the plot PDF must contain no page margins, or
     # \includegraphics scales the whitespace instead of the plot.
     # preview loads AFTER pgfplots (before it, axis envs ship zero
-    # pages — load-order quirk, proven by probe).
+    # pages — load-order quirk, proven by probe). The text width is the
+    # printed column: plots fill `\linewidth` (axis included), so a
+    # wider page would shrink every glyph when the PDF is included at
+    # \columnwidth.
     req = tex_requirements("tikzpicture" in tikz, True)
     lines = ["\\documentclass{article}", "\\usepackage[utf8]{inputenc}"]
     lines += req
     lines += [
+        "\\usepackage[letterpaper,textwidth=8.9cm,textheight=20cm]{geometry}",
         "\\usepackage[active,tightpage]{preview}",
         "\\PreviewEnvironment{tikzpicture}",
         "\\setlength\\PreviewBorder{4pt}",
@@ -141,7 +145,7 @@ def make_paper(engine: str = "pdflatex") -> None:
             ("fig-loc", "Rust lines of code by shipped module (wc, HEAD; test-only spike excluded)."),
             ("fig-tests", "Test functions per commit, both suites (grep, no smoothing)."),
         ],
-        plot_attrs={"fig-loc": "pos=force width=0.75", "fig-tests": "pos=force width=0.75"},
+        plot_attrs={"fig-loc": "pos=force", "fig-tests": "pos=force"},
         # Order follows the md table blocks: the skeleton table moved
         # ahead of the engines table (block order = caption order).
         table_captions=[

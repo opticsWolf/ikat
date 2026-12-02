@@ -36,7 +36,7 @@ descriptions; `legend` is an enum.
 | Weave markdown → `.tex` | `weave_document(md_text, toml_text, spec_json)` — `spec_json` is BuildSpec JSON, same shape as CLI `--spec` (incl. `authors`/`affiliations`/`author_affils` full front matter and opt-in `authors_max` collapse); returns `{..., notes}` — READ notes: auto-adapt fixes, fallbacks, embedded figures land there, never in errors |
 | Mermaid fence → tikzpicture | `flowchart_to_tikz(src)` — flowchart, `sequenceDiagram`, or `stateDiagram-v2` (header dispatch), strict subset, errors name the statement |
 | One fence → standalone source | `standalone_figure(md_text)` → `{lang, tex, needs}` — the WRAPPED `fig.tex`, not PDF bytes; the caller compiles (same workdir rule as `compile_pdf`) |
-| Bar / line data → tikzpicture | `barchart_to_tikz(...)` / `lineplot_to_tikz(...)`, `legend=` keyword (`auto` default; unknown words error naming the set), `preset_json=` (preset document string; when set, explicit data args ignored) |
+| Bar / line data → tikzpicture | `barchart_to_tikz(...)` / `lineplot_to_tikz(...)`, `legend=` keyword (`auto` default; unknown words error naming the set), `width=` (`fill` default, or a `\linewidth` fraction 0.2..1.0), `preset_json=` (preset document string; when set, explicit data args ignored) |
 | Suggest float placements | `suggest_layout(md_text, toml_text="", spec_json="{}")` → `{suggestions, report}` — advisory, nothing rewritten; plots report-only (caller owns `plot_attrs`) |
 | What does this `.tex` need | `check_tex_packages(tex_source)` → `{missing, ok}` |
 | Install what's missing | `ensure_tex_packages(tex_source, install=true)` |

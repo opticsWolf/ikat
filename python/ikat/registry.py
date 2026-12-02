@@ -171,28 +171,47 @@ def suggest_layout(md_text: str, toml_text: str = "", spec_json: str = "{}") -> 
     return {"suggestions": suggs, "report": _report(suggs)}
 
 
+def plot_width(value) -> float | None:
+    """`fill`/None keeps the emitter default; else a \linewidth fraction.
+
+    The range gate lives in the Rust emitters too; this one fails on the
+    surface the caller typed it on, naming the keyword.
+    """
+    if value is None or str(value).strip().lower() in ("", "fill"):
+        return None
+    try:
+        frac = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"width must be fill|0.2..1.0, got {value!r}") from None
+    if not 0.2 <= frac <= 1.0:
+        raise ValueError(f"width must be fill|0.2..1.0, got {value!r}")
+    return frac
+
+
 def barchart_tool(title: str, ylabel: str, log_y: bool,
                   group_labels: list[str], series_names: list[str],
                   values: list[list[float]], mins: list[list[float]],
                   maxs: list[list[float]], legend: str = "auto",
-                  preset_json: str = "") -> str:
+                  width: str = "fill", preset_json: str = "") -> str:
     """Grouped bar chart with min/max whiskers -> tikzpicture (pgfplots)."""
     if preset_json:
         from ikat.preset import load_preset
         return load_preset(preset_json)
     return barchart_to_tikz(title, ylabel, log_y, group_labels, series_names,
-                            values, mins, maxs, None, legend)
+                            values, mins, maxs, None, legend,
+                            plot_width(width))
 
 
 def lineplot_tool(title: str, xlabel: str, ylabel: str, xs: list[float],
                   names: list[str], yss: list[list[float]],
                   errs: list[list[float]], legend: str = "auto",
-                  preset_json: str = "") -> str:
+                  width: str = "fill", preset_json: str = "") -> str:
     """Line plot with symmetric error bars -> tikzpicture (pgfplots)."""
     if preset_json:
         from ikat.preset import load_preset
         return load_preset(preset_json)
-    return lineplot_to_tikz(title, xlabel, ylabel, xs, names, yss, errs, legend)
+    return lineplot_to_tikz(title, xlabel, ylabel, xs, names, yss, errs,
+                            legend, plot_width(width))
 
 
 def float_packages(tex_source: str) -> list[str]:
@@ -263,7 +282,8 @@ TOOL_REGISTRY = (
             ToolParam("values", list, description="values[series][group] — measured data, never invented"),
             ToolParam("mins", list, description="Lower whiskers, same shape as values"),
             ToolParam("maxs", list, description="Upper whiskers, same shape as values"),
-            ToolParam("legend", str, "auto", "Position keyword: auto (default: first collision-free inside corner TL,TR,BR,BL, else below) | below | four corners | outside-right", enum=LEGEND_KEYWORDS),
+            ToolParam("legend", str, "auto", "Position keyword: auto (default: first collision-free corner at the legend's own size, TL,TR,BR,BL, else below) | below | four corners | outside-right", enum=LEGEND_KEYWORDS),
+            ToolParam("width", str, "fill", "Axis width: fill (default: width=\linewidth, the axis box takes the width the labels leave) or a \linewidth fraction 0.2..1.0, e.g. 0.8"),
             ToolParam("preset_json", str, "", "Preset document (same schema as load_preset); when non-empty it is rendered and the explicit data args above are ignored"),
         ),
     ),
@@ -280,6 +300,7 @@ TOOL_REGISTRY = (
             ToolParam("yss", list, description="yss[series][point] — measured data, never invented"),
             ToolParam("errs", list, description="Symmetric error bars, same shape as yss"),
             ToolParam("legend", str, "auto", "Same keywords as barchart_to_tikz: auto | below | four corners | outside-right", enum=LEGEND_KEYWORDS),
+            ToolParam("width", str, "fill", "Same width rule as barchart_to_tikz: fill (default) or a \linewidth fraction 0.2..1.0"),
             ToolParam("preset_json", str, "", "Preset document (same schema as load_preset); when non-empty it is rendered and the explicit data args above are ignored"),
         ),
     ),

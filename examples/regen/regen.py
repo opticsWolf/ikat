@@ -22,15 +22,22 @@ from ikat import load_preset, tex_requirements  # noqa: E402
 SNAP = HERE / "snap"
 OUT = HERE / "out"
 FIGS = ["fig-fork-flat", "fig-t6-asymmetry", "fig-trunk-branch", "fig-chain-depth"]
+#: Printed column width the plots are sized for (IEEEtran `\columnwidth`);
+#: the emitters fill `\linewidth`, so the standalone page must be one.
+COLUMN_CM = "8.9cm"
 
 
 def standalone(tikz: str) -> str:
     # Same tight-page wrapper as the showcase build (preview AFTER
-    # pgfplots — load-order quirk, proven by probe).
+    # pgfplots — load-order quirk, proven by probe). The text width is
+    # the printed IEEE column: plots fill `\linewidth` now, so a wider
+    # page would hand the axis a width no paper gives it and every
+    # glyph (including the source note) would shrink on inclusion.
     req = tex_requirements("tikzpicture" in tikz, True)
     lines = ["\\documentclass{article}", "\\usepackage[utf8]{inputenc}"]
     lines += req
     lines += [
+        f"\\usepackage[letterpaper,textwidth={COLUMN_CM},textheight=20cm]{{geometry}}",
         "\\usepackage[active,tightpage]{preview}",
         "\\PreviewEnvironment{tikzpicture}",
         "\\setlength\\PreviewBorder{4pt}",

@@ -28,10 +28,10 @@ ikat check DOC.tex [--install] [--verbose]                # exit 1 if anything m
 ikat templates | ikat template NAME [--show-preset]
 ikat skeletons | ikat skeleton skeleton-plain
 printf 'graph TD\na[x]-->b[y]\n' | ikat flowchart -   # flowcharts, sequenceDiagram, stateDiagram-v2 (header dispatch)
-echo '{...}' | ikat barchart - [--legend WORD]            # JSON payload → tikzpicture
-echo '{...}' | ikat lineplot - [--legend WORD]
-ikat barchart --preset fig.json [--legend WORD]         # preset file (or - for stdin)
-ikat lineplot --preset fig.json [--legend WORD]
+echo '{...}' | ikat barchart - [--legend WORD] [--width W]   # JSON payload → tikzpicture
+echo '{...}' | ikat lineplot - [--legend WORD] [--width W]
+ikat barchart --preset fig.json [--legend WORD] [--width W]  # preset file (or - for stdin)
+ikat lineplot --preset fig.json [--legend WORD] [--width W]
 ikat standalone FIG.md --out fig.pdf [--engine ...]        # one mermaid|chart fence → PDF
 ikat layout DOC.md [--toml T] [--spec S.json] [--json] [--apply]  # suggest span/pos/width, no TeX
 # build/weave auto-adapt figure geometry (span/pos/width from measured size, picture height cap); each fix reports on stderr ([layout] auto_adapt=false disables)
@@ -49,9 +49,15 @@ ikat version
 - `--engine texres` runs the texres one-binary Rust TeX distribution
   (`TEXRES_EXE`/PATH; bundles LaTeX + packages + fonts + BibTeX, offline).
 - Plot payloads: barchart needs `title ylabel group_labels series_names
-  values mins maxs` (+ optional `log_y refline:[x0,x1,y,label] legend`);
-  lineplot needs `title xlabel ylabel xs names yss errs` (+ optional
-  `legend`). `--legend` overrides the payload.
+  values mins maxs` (+ optional `log_y refline:[x0,x1,y,label] legend
+  width`); lineplot needs `title xlabel ylabel xs names yss errs`
+  (+ optional `legend width`). `--legend`/`--width` override the payload.
+- `--width fill|0.2..1.0`: `fill` (default) emits `width=\linewidth`, so
+  the axis takes the width its labels leave and fills a `figure` column
+  or a `figure*` text block; a fraction pins a narrower axis. The
+  legend, the refline label, bars and whiskers never overlap, and a
+  preset's `footnote` lands inside the picture (footnotesize,
+  near-black) just under the tick labels.
 - `--preset FILE|-`: benchmark-JSON preset instead of a payload
   (`kind bar|line`, same schema as `load_preset` in ikat-api).
   `FILE` + `--preset` together is an error naming both;

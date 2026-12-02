@@ -1,10 +1,11 @@
 \begin{tikzpicture}
 \begin{axis}[
+  width=\linewidth, ymin=-1.0945, ymax=24.0635, xmin=1, xmax=10,
   title={Branched reads hold flat across chain depth},
   xlabel={fork-chain depth},
   ylabel={branched traversal (ms)},
-  xmin=1, xmax=10,
-  legend style={at={(0.5,-0.18)},anchor=north,legend columns=-1,font=\footnotesize},
+  enlarge x limits=false, enlarge y limits=false,
+  legend style={at={(0.98,0.98)},anchor=north east,font=\footnotesize},
   error bars/y dir=both, error bars/y explicit,
 ]
   \addplot+[error bars/.cd,y explicit] coordinates {
@@ -22,5 +23,5 @@
   };
   \addlegendentry{scale 3}
 \end{axis}
+\node[anchor=north west,align=left,font=\footnotesize,text=black!85,inner sep=0pt,outer sep=0pt,text width=\linewidth] at ([yshift=-3pt]current bounding box.south west) {PRELIMINARY — non-reference hardware; medians of 5, bars show min/max. First readings, not reference figures (paper §5).};
 \end{tikzpicture}
-{\footnotesize PRELIMINARY — non-reference hardware; medians of 5, bars show min/max. First readings, not reference figures (paper §5).\par}

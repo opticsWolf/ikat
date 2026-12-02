@@ -70,6 +70,11 @@ def test_plot_suggests_force_report_only():
     md = "# T\n\n## 1. A\n\nBody.\n"
     (s,) = suggest_layout(md, "", _spec(plots=[("fig-p", preset)]))
     assert s["kind"] == "plot" and (s["span"], s["pos"]) == ("column", "force"), s
+    # The emitters fill `width=\linewidth`: nothing to shrink, so no
+    # `width=` attr — the estimate *is* the column.
+    assert s["width"] is None, s
+    assert s["est_w_cm"] == 8.9, s
+    assert "width=\\linewidth" in s["reason"], s
     new_md, n = apply_layout(md, [s])
     assert (new_md, n) == (md, 0)  # plots never rewrite md
 
