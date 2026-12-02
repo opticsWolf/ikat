@@ -254,13 +254,24 @@ the subset. The only display-math environment is `matrix` — write
 Publish-ready default: the fallback author is a placeholder handle —
 pass real `--author` names (or spec `authors`) before publishing.
 
-`[typography]` keep-with-next (default ON): `\clubpenalty` +
-`\widowpenalty` at 10000, `\needspace{3\baselineskip}` before
-every section (`min_lines+1`; `min_lines = 2` default). Set
-`keep_with_next = false` to restore free breaks. Never load
-`titlesec` under an IEEE class — it breaks sectioning and
-`ikat check` / `validate_template` reject it; the built-in
-guards are the replacement.
+`[typography]` text-flow guards (default ON). One
+`\AtBeginDocument` hook sets `\clubpenalty`, `\widowpenalty`,
+`\displaywidowpenalty` and `\@clubpenalty` to 10000 (the last one
+matters: `\@afterheading` restores `\clubpenalty` from it after the
+first paragraph of every section), pins `\intextsep` to one baseline
+with no shrink (in-text floats keep the same gap in every class) and
+turns on `\raggedbottom` — a flush-bottom two-column class otherwise
+stretches every rubber skip in a short column, which is what put a
+50pt void under a heading. `\ikatkeep{min_lines+1\baselineskip}`
+before every section measures `\pagegoal-\pagetotal` and forces the
+break when the heading plus `min_lines` (2) body lines do not fit:
+no rubber glue, so no void, and it still holds under
+`\raggedbottom` (where needspace's `-100` bidding loses to a free
+break). Kill switches: `keep_with_next = false` (no guards, no
+reservation), `ragged_bottom = false` (class's flush bottom back).
+Never load `titlesec` under an IEEE class — it breaks sectioning and
+`ikat check` / `validate_template` reject it; the built-in guards
+are the replacement.
 
 Error format: `path:line: message` + echo (+ `^` caret where
 the grammar knows the token). Manuscript lines for content
