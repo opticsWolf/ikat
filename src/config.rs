@@ -201,7 +201,7 @@ impl FloatNeeds {
             out.push("\\usepackage{cuted}".to_string());
         }
         if self.landscape {
-            out.push("\\usepackage{pdflscape}".to_string());
+            out.push(crate::texenv::LANDSCAPE_PREAMBLE.to_string());
         }
         out
     }
@@ -228,7 +228,8 @@ impl FloatNeeds {
             out.push("graphicx");
         }
         if self.landscape {
-            out.push("pdflscape");
+            // The landscape environment; pdflscape or lscape both provide it.
+            out.push("lscape");
         }
         out
     }

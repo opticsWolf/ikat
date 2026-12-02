@@ -23,7 +23,7 @@
 \usepackage{textcomp}
 \usepackage{amsmath,amssymb}
 \usepackage{tabularx}
-\usepackage{pdflscape}
+\IfFileExists{pdflscape.sty}{\usepackage{pdflscape}}{\usepackage{lscape}}
 \usepackage{graphicx}
 \usepackage{multicol}
 \usepackage{etoolbox}

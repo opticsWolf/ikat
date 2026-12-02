@@ -20,7 +20,7 @@
 % Landscape table pages: a table no upright span can hold is
 % set on a rotated page the reader can read (never a
 % sidewaystable float).
-\usepackage{pdflscape}
+\IfFileExists{pdflscape.sty}{\usepackage{pdflscape}}{\usepackage{lscape}}
 \usepackage{tikz}
 \usetikzlibrary{shapes.geometric,arrows.meta,positioning}
 \usepackage{pgfplots}

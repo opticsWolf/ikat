@@ -43,9 +43,16 @@ every table gets a small, fixed amount of breathing room.
   decision reports the span, the landscape page and the level, so
   `ikat layout` and the weaver agree; `python/ikat/layout.py`
   documents that landscape pages are decided by the weaver.
-- **Templates**: the nine shipped heads load `pdflscape`; a custom
-  head is validated to carry it when the body needs a landscape
-  table.
+- **Templates**: the shipped heads and the generated preamble load
+  `pdflscape` when it is installed and fall back to `lscape` (graphics
+  bundle) otherwise: `\IfFileExists{pdflscape.sty}{…}{\usepackage{lscape}}`.
+  Same typeset page; only pdflscape turns the page upright in a PDF
+  viewer. A custom head is validated to carry `lscape` or `pdflscape`
+  when the body needs a landscape table.
+- **Fixes**: a single `--author` no longer emits `\IEEEauthorblockN`
+  outside IEEEtran (article/elsevier/llncs builds stopped on it);
+  `--ensure-packages` calls `tlmgr` by its resolved path, so Windows
+  finds `tlmgr.bat`.
 
 ### Diagram collision pass (also in v0.13.7)
 

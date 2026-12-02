@@ -19,7 +19,7 @@
 % NOTE: no amsmath/amssymb here — the class font stack (newtxmath)
 % already defines AMS symbols; reloading amssymb clashes (\Bbbk).
 \usepackage{tabularx}
-\usepackage{pdflscape}
+\IfFileExists{pdflscape.sty}{\usepackage{pdflscape}}{\usepackage{lscape}}
 \usepackage{booktabs}
 \usepackage{graphicx}
 \usepackage{tikz}

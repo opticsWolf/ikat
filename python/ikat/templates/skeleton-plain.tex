@@ -12,7 +12,7 @@
 \usepackage{textcomp}
 \usepackage{amsmath,amssymb}
 \usepackage{tabularx}
-\usepackage{pdflscape}
+\IfFileExists{pdflscape.sty}{\usepackage{pdflscape}}{\usepackage{lscape}}
 \usepackage{graphicx}
 % placeins/float ship loaded so pos=barrier/force work out of the
 % box (the generated head auto-adds them; a skeleton states them).

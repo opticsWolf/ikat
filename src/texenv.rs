@@ -93,8 +93,25 @@ pub fn used_packages(tex: &str) -> Vec<String> {
     if saw_plots && !out.iter().any(|n| n == "pgfplots") {
         out.push("pgfplots".to_string());
     }
+    // pdflscape loads lscape, so a head with pdflscape provides lscape.
+    if out.iter().any(|n| n == "pdflscape") && !out.iter().any(|n| n == "lscape") {
+        out.push("lscape".to_string());
+    }
+    // Behind the LANDSCAPE_PREAMBLE fallback, pdflscape is optional:
+    // lscape (graphics bundle) stands in, so it is not a requirement.
+    if tex.lines().any(|l| uncomment(l).contains(LANDSCAPE_GUARD)) {
+        out.retain(|n| n != "pdflscape");
+    }
     out
 }
+
+const LANDSCAPE_GUARD: &str = "\\IfFileExists{pdflscape.sty}";
+
+/// Preamble line for landscape tables: pdflscape when installed (the
+/// page shows upright in a PDF viewer), else lscape from the graphics
+/// bundle (same typeset page, shown sideways on screen).
+pub const LANDSCAPE_PREAMBLE: &str =
+    "\\IfFileExists{pdflscape.sty}{\\usepackage{pdflscape}}{\\usepackage{lscape}}";
 
 /// The `\documentclass` name, if any.
 pub fn document_class(tex: &str) -> Option<String> {
@@ -215,6 +232,18 @@ mod tests {
         let pkgs = used_packages(t);
         assert!(pkgs.contains(&"tikz".to_string()));
         assert!(pkgs.contains(&"pgfplots".to_string()));
+    }
+
+    #[test]
+    fn landscape_fallback_needs_only_lscape() {
+        let pkgs = used_packages(&format!("{LANDSCAPE_PREAMBLE}\n"));
+        assert_eq!(pkgs, vec!["lscape"], "pdflscape is optional behind the guard");
+    }
+
+    #[test]
+    fn plain_pdflscape_stays_required_and_provides_lscape() {
+        let pkgs = used_packages("\\usepackage{pdflscape}\n");
+        assert_eq!(pkgs, vec!["pdflscape", "lscape"]);
     }
 
     #[test]

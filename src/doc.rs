@@ -725,7 +725,7 @@ pub fn tex_extra_packages(tex: &str) -> Vec<String> {
         out.push("\\usepackage{rotating}".to_string());
     }
     if tex.contains("\\begin{landscape}") {
-        out.push("\\usepackage{pdflscape}".to_string());
+        out.push(crate::texenv::LANDSCAPE_PREAMBLE.to_string());
     }
     if tex.contains("\\begin{strip}") {
         out.push("\\usepackage{cuted}".to_string());
