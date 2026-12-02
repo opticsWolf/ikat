@@ -206,7 +206,10 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
     }
 
     let depth = mermaid::depths(&g);
-    let xy = mermaid::layered_xy(&g, &depth);
+    // Same placer as the flowcharts, same collision pass: state
+    // labels never overlap either, and a clear diagram keeps its
+    // layered coordinates byte for byte.
+    let (xy, _) = mermaid::place_nodes(&g, &depth);
 
     let mut out = String::from(PICTURE_HEAD);
     for (i, n) in g.nodes.iter().enumerate() {
@@ -320,5 +323,18 @@ mod tests {
     fn unknown_statement_is_an_error() {
         assert!(to_tikz("stateDiagram-v2\nA --> B\nnote right of A: hi", 1).is_err());
         assert!(to_tikz("stateDiagram-v2\nA --> B\ndirection LR", 1).is_err());
+    }
+    #[test]
+    fn wide_state_labels_are_pushed_apart() {
+        // Two states fork from the start into one rank with 29-char
+        // labels: 1.7cm half-widths on a 4.2cm pitch overlapped.
+        let src = "stateDiagram-v2\n[*] --> A\n[*] --> B\nA --> C\nB --> C\nstate \"Fences convert to a TeX body\" as A\nstate \"The body wraps and validates\" as B";
+        let hw = crate::layout::box_half_w(
+            crate::autolayout::label_len(&crate::emit::esc_label("Fences convert to a TeX body")) as f64
+                * crate::autolayout::NODE_CHAR_CM,
+        );
+        assert!(2.0 * hw > mermaid::DX, "labels wide enough to overlap, hw={hw}");
+        let tikz = to_tikz(src, 1).unwrap();
+        crate::layout::probe::assert_clear("wide states", &tikz);
     }
 }

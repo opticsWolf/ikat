@@ -140,6 +140,38 @@ showcase Figure 1 re-laid under max-depth (reviewed, clean);
 the golden main paper never calls the emitter (precompiled
 mode), so it stays byte-identical by construction.
 
+Phase D.2 (`layout.rs`, `mermaid.rs`, `sequence.rs`): every placed
+element gets an axis-aligned box — nodes from `box_half_w` (real
+label width plus inner-sep headroom, floored at the 1.7cm
+conservative default), edge labels from `label_half_w` — and
+`separate_ranks` resolves overlaps after placement, before emit.
+Within a rank the sweep pushes siblings apart along the cross axis
+by the overlap plus `MIN_GAP_CM` (0.4cm), re-centres the rank on its
+own centre so the flow stays centred, and snaps every coordinate to
+the printed 0.1cm grid; the rank axis is never touched, so rows stay
+rows and columns stay columns. The pass is separation-only: a rank
+whose boxes already clear each other comes back untouched, which is
+why clean diagrams are byte-identical (before/after sweep over all
+61 mermaid fences in the repo: three move, and all three are the
+overlap the pass exists to fix). The sweep repeats at most three
+times — a separation-only relaxation that only fires when snapping
+re-introduces an overlap — over a fixed order (cross coordinate,
+then element index), never randomly, so it terminates and repeats
+exactly. Sequence diagrams hand their participant columns to the
+same pass (one rank: the columns), which is why `alt`/`else` boxes
+are drawn from final column indices rather than parse-time x. Edge
+labels are checked against the node boxes and the labels placed
+before them (`label_slot`): the default `midway,above` slot is tried
+first, so only a genuinely blocked label moves, and it moves to the
+nearest of fifteen grid-safe slots (below the line, then along it)
+before falling back to "warn and keep the midpoint". `measure_tikz`
+follows: the widest placed box sets the width whenever it beats
+coordinates plus the fixed margins, so auto-adapt shrinks to the
+diagram it grew into instead of clipping the labels it made room
+for. Known limit, deliberate: a label wider than its rank pitch
+(`graph LR` with long labels) still overflows *along* the rank axis —
+the rank axis is fixed by design, so such a rank is measured, not
+moved.
 ### 3.2 `plot.rs` — data → pgfplots
 
 Two emitters, no plotting library: `barchart` (grouped bars with

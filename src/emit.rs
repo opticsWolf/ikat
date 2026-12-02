@@ -101,11 +101,14 @@ pub fn edge_label_node(lbl: &str) -> String {
 pub const PICTURE_HEAD: &str =
     "\\begin{tikzpicture}[>=Stealth,\n  every node/.style={align=center,font=\\small},\n  box/.style={draw,rounded corners=2pt,fill=gray!8},\n  dia/.style={draw,diamond,aspect=2,fill=blue!8},\n  stad/.style={draw,rounded corners=10pt,fill=gray!8},\n  sub/.style={draw,double,fill=gray!8}]\n";
 
-/// Knockout label pinned at an absolute point (rerouted edges:
-/// the midpoint carries the label instead of `midway`).
+/// Knockout label pinned at an absolute point (rerouted edges, and
+/// labels the collision pass moved: a point carries the label
+/// instead of `midway`). The trailing semicolon is not decoration:
+/// TikZ reads a `\\node` that never ends as an unfinished path
+/// and refuses the whole picture ("Did you forget a semicolon?").
 pub fn placed_label_node(lbl: &str, x: f64, y: f64) -> String {
     format!(
-        "\\node[fill=white,inner sep=1pt,font=\\footnotesize] at ({x:.1},{y:.1}) {{{}}}",
+        "\\node[fill=white,inner sep=1pt,font=\\footnotesize] at ({x:.1},{y:.1}) {{{}}};",
         esc_label(lbl)
     )
 }

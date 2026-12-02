@@ -321,12 +321,33 @@ pub(crate) fn measure_diagram(src: &str, base: usize) -> Result<(f64, f64, f64),
 /// crowding floor. The weave-time auto-adapt path measures the body
 /// it just generated (no re-parse) and feeds `suggest_for` directly;
 /// the advisor keeps using `measure_diagram` (same math, one home).
+///
+/// Width is label-aware: a wide label at either end sticks out past
+/// its own center, so the placed boxes set the span whenever they
+/// beat the coordinate span plus the fixed margins. Since
+/// `TIKZ_MARGIN_X` is exactly the floor `layout::box_half_w` applies,
+/// clean diagrams measure byte-identically and a rank the collision
+/// pass widened is measured at its real size (the auto-adapt width
+/// then shrinks to fit it instead of clipping the labels).
 pub(crate) fn measure_tikz(tikz: &str) -> Option<(f64, f64, f64)> {
     let (x0, y0, x1, y1) = tikz_bbox(tikz)?;
+    let nodes = node_labels(tikz);
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for (x, _, len) in &nodes {
+        let hw = crate::layout::box_half_w(*len as f64 * NODE_CHAR_CM);
+        lo = lo.min(x - hw);
+        hi = hi.max(x + hw);
+    }
+    let w = if nodes.is_empty() {
+        x1 - x0 + 2.0 * TIKZ_MARGIN_X
+    } else {
+        (hi - lo).max(x1 - x0 + 2.0 * TIKZ_MARGIN_X)
+    };
     Some((
-        (x1 - x0 + 2.0 * TIKZ_MARGIN_X).max(1.0),
+        w.max(1.0),
         (y1 - y0 + 2.0 * TIKZ_MARGIN_Y).max(1.0),
-        crowd_floor(&node_labels(tikz)),
+        crowd_floor(&nodes),
     ))
 }
 
@@ -1247,5 +1268,21 @@ mod tests {
         // 13.1cm est is clearly wider: earns the full width.
         let (span, pos, _, _) = suggest_for(&pol(), "table", 13.1, 3.5, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("wide", "top"));
+    }
+
+    #[test]
+    fn wide_labels_widen_the_measurement() {
+        // The collision pass spreads a wide rank past the layered
+        // 4.2cm pitch, so the measured width has to follow the label
+        // boxes, not just the coordinates, or the shrunk float would
+        // clip the very labels the pass made room for.
+        let wide = "graph TD\na[quarterly revenue by region and channel]-->d[merge]\nb[quarterly margin by segment and quarter]-->d";
+        let plain = "graph TD\na[x]-->d[y]\nb[z]-->d";
+        let (w, h, _) = measure_diagram(wide, 1).unwrap();
+        let (plain_w, _, _) = measure_diagram(plain, 1).unwrap();
+        assert!(w > plain_w + 8.0, "wider rank measured: {w} vs {plain_w}");
+        assert!(h > 0.0, "height still measured: {h}");
+        // A clean graph keeps the historical estimate to the byte.
+        assert!((plain_w - (4.2 + 2.0 * TIKZ_MARGIN_X)).abs() < 1e-9, "plain: {plain_w}");
     }
 }

@@ -34,6 +34,41 @@ use crate::emit::{edge_label_node, esc_label, tikz_node, unquote, PICTURE_HEAD};
 const DX: f64 = 3.5;
 const DY: f64 = 1.1;
 
+/// Air between the outermost participant and a box edge (cm).
+const BOX_PAD: f64 = 1.4;
+
+/// Everything the diagram draws, recorded while parsing and rendered
+/// once the collision pass has fixed the column positions: boxes
+/// span columns by index, so they follow the columns wherever the
+/// pass puts them.
+enum Draw {
+    /// `A->>B: text` at `y`, dashed or solid, with its knockout.
+    Msg {
+        from: usize,
+        to: usize,
+        y: f64,
+        dashed: bool,
+        text: String,
+    },
+    /// `else` divider across the columns it opened on.
+    Divider { last: usize, y: f64 },
+    /// `alt`/`opt` rectangle plus its inside label; `last_row_y` is
+    /// the y of the box's last message row, which the rectangle's
+    /// bottom edge and the label are measured from.
+    Rect {
+        last: usize,
+        top: f64,
+        last_row_y: f64,
+        label: String,
+    },
+}
+
+/// Estimated participant-label width (cm): the longest emitted line,
+/// measured exactly the way the flowchart placer measures its nodes.
+fn est_width(label: &str) -> f64 {
+    crate::autolayout::label_len(&esc_label(label)) as f64 * crate::autolayout::NODE_CHAR_CM
+}
+
 struct Block {
     /// Box label lines: `alt`/`opt` text, then each `else` text.
     labels: Vec<String>,
@@ -117,7 +152,7 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
             labels.push(name.to_string());
         }
     };
-    let mut draws: Vec<String> = Vec::new();
+    let mut draws: Vec<Draw> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
     let mut row: usize = 0;
 
@@ -158,9 +193,10 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
                     Error::new(format!("`else` without `alt` in `{stmt}`"), line, raw.clone())
                 })?;
                 b.labels.push(unquote(stmt["else".len()..].trim()));
-                let (x0, x1) = (col_x(0) - 1.4, col_x(names.len().saturating_sub(1)) + 1.4);
-                let y = msg_y(row) + DY / 2.0;
-                draws.push(format!("  \\draw[dashed] ({x0:.1},{y:.1}) -- ({x1:.1},{y:.1});\n"));
+                draws.push(Draw::Divider {
+                    last: names.len().saturating_sub(1),
+                    y: msg_y(row) + DY / 2.0,
+                });
             }
             "end" => {
                 let b = blocks.pop().ok_or_else(|| {
@@ -173,10 +209,12 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
                         raw.clone(),
                     ));
                 }
-                let (x0, x1) = (col_x(0) - 1.4, col_x(names.len() - 1) + 1.4);
-                let last = msg_y(row.saturating_sub(1));
-                let (yt, yb) = (msg_y(b.top_row) + 0.5, last - 0.8);
-                draws.push(format!("  \\draw ({x0:.1},{yt:.1}) rectangle ({x1:.1},{yb:.1});\n"));
+                draws.push(Draw::Rect {
+                    last: names.len() - 1,
+                    top: msg_y(b.top_row) + 0.5,
+                    last_row_y: msg_y(row.saturating_sub(1)),
+                    label: b.labels.join(" / "),
+                });
                 // Box label sits INSIDE below the bottom edge's air:
                 // the band above the top edge is shared with the
                 // previous message's `fill=white` label box (wider
@@ -186,12 +224,8 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
                 // nothing but lifelines: `fill=white` covers those
                 // behind the text, as message labels already do.
                 // `inner sep=0pt` makes the anchor the true text top.
-                draws.push(format!(
-                    "  \\node[anchor=north west,font=\\footnotesize\\itshape,fill=white,inner sep=0pt] at ({:.1},{:.1}) {{{}}};\n",
-                    x0 + 0.1,
-                    last - 0.1,
-                    esc_label(&b.labels.join(" / "))
-                ));
+                // (`Draw::Rect` renders the rectangle and that label,
+                // in this order, once the columns are final.)
             }
             _ => {
                 // Message, or a strict-subset error naming the statement.
@@ -207,13 +241,13 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
                 }
                 ensure(&from.clone(), &mut names, &mut labels);
                 ensure(&to.clone(), &mut names, &mut labels);
-                let (xa, xb, y) = (col_x(names.iter().position(|n| n == &from).unwrap()),
-                                   col_x(names.iter().position(|n| n == &to).unwrap()), msg_y(row));
-                let style = if dashed { "dashed,->" } else { "->" };
-                draws.push(format!(
-                    "  \\draw[{style}] ({xa:.1},{y:.1}) -- ({xb:.1},{y:.1}) {};\n",
-                    edge_label_node(&text)
-                ));
+                draws.push(Draw::Msg {
+                    from: names.iter().position(|n| n == &from).unwrap(),
+                    to: names.iter().position(|n| n == &to).unwrap(),
+                    y: msg_y(row),
+                    dashed,
+                    text,
+                });
                 row += 1;
             }
         }
@@ -229,21 +263,71 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
         return Err(Error::new("no participants", base, String::new()));
     }
 
+    // Column x positions after the collision pass: participants are
+    // one rank of labels, so the sweep pushes neighbours apart along x
+    // and re-centres the row. Column order is the declaration order,
+    // the diagram stays centred, and a row of short labels comes back
+    // byte-identical (3.5cm pitch, 3.4cm boxes).
+    let mut xs: Vec<f64> = (0..names.len()).map(col_x).collect();
+    let half: Vec<f64> = labels
+        .iter()
+        .map(|l| crate::layout::box_half_w(est_width(l)))
+        .collect();
+    let rank = vec![0usize; names.len()];
+    crate::layout::separate_ranks(&rank, &mut xs, &half);
+
     let mut out = String::from(PICTURE_HEAD);
     for (i, (name, label)) in names.iter().zip(labels.iter()).enumerate() {
-        out.push_str(&tikz_node(name, col_x(i), 0.0, "box", label));
+        out.push_str(&tikz_node(name, xs[i], 0.0, "box", label));
     }
     let y_end = msg_y(row.saturating_sub(1)) - 0.6;
-    for i in 0..names.len() {
+    for x in &xs {
         out.push_str(&format!(
-            "  \\draw[dashed] ({:.1},-0.4) -- ({:.1},{:.1});\n",
-            col_x(i),
-            col_x(i),
-            y_end
+            "  \\draw[dashed] ({x:.1},-0.4) -- ({x:.1},{y_end:.1});\n",
         ));
     }
     for d in draws {
-        out.push_str(&d);
+        match d {
+            Draw::Msg {
+                from,
+                to,
+                y,
+                dashed,
+                text,
+            } => {
+                let style = if dashed { "dashed,->" } else { "->" };
+                out.push_str(&format!(
+                    "  \\draw[{style}] ({:.1},{y:.1}) -- ({:.1},{y:.1}) {};\n",
+                    xs[from],
+                    xs[to],
+                    edge_label_node(&text)
+                ));
+            }
+            Draw::Divider { last, y } => {
+                let (x0, x1) = (xs[0] - BOX_PAD, xs[last] + BOX_PAD);
+                out.push_str(&format!(
+                    "  \\draw[dashed] ({x0:.1},{y:.1}) -- ({x1:.1},{y:.1});\n",
+                ));
+            }
+            Draw::Rect {
+                last,
+                top,
+                last_row_y,
+                label,
+            } => {
+                let (x0, x1) = (xs[0] - BOX_PAD, xs[last] + BOX_PAD);
+                let bottom = last_row_y - 0.8;
+                out.push_str(&format!(
+                    "  \\draw ({x0:.1},{top:.1}) rectangle ({x1:.1},{bottom:.1});\n"
+                ));
+                out.push_str(&format!(
+                    "  \\node[anchor=north west,font=\\footnotesize\\itshape,fill=white,inner sep=0pt] at ({:.1},{:.1}) {{{}}};\n",
+                    x0 + 0.1,
+                    last_row_y - 0.1,
+                    esc_label(&label)
+                ));
+            }
+        }
     }
     out.push_str("\\end{tikzpicture}\n");
     Ok(out)
@@ -310,5 +394,50 @@ mod tests {
         let dashed = tikz.matches("\\draw[dashed,->]").count();
         let solid = tikz.matches("\\draw[->]").count();
         assert_eq!((solid, dashed), (1, 1), "one each, got:\n{tikz}");
+    }
+
+    #[test]
+    fn wide_participant_labels_push_their_columns_apart() {
+        // Two long participant labels on a 3.5cm pitch: the boxes
+        // overlapped before the collision pass.
+        let src = "sequenceDiagram\nparticipant A as Manuscript source and spec\nparticipant B as Weave into a TeX body\nA->>B: convert()";
+        let hw = crate::layout::box_half_w(est_width("Manuscript source and spec"));
+        assert!(2.0 * hw > DX, "labels wide enough to overlap, hw={hw}");
+        let tikz = to_tikz(src, 1).unwrap();
+        assert_eq!(tikz.matches("node[midway").count(), 1, "message label untouched");
+        crate::layout::probe::assert_clear("wide participants", &tikz);
+        // Column order survives, and the row is re-centred.
+        let a = tikz.find("(A) at (").unwrap();
+        let b = tikz.find("(B) at (").unwrap();
+        assert!(a < b, "declaration order kept");
+    }
+
+    #[test]
+    fn alt_boxes_follow_the_columns_they_span() {
+        // The rectangle is drawn from placed columns, so a pushed
+        // column cannot leave its box behind.
+        let src = "sequenceDiagram\nparticipant A as Manuscript source and spec\nparticipant B as Weave into a TeX body\nA->>B: convert()\nalt engine tectonic\nA->>B: retry\nend";
+        let tikz = to_tikz(src, 1).unwrap();
+        let rect = tikz
+            .lines()
+            .find(|l| l.contains("rectangle"))
+            .expect("box drawn");
+        let x0: f64 = rect.split('(').nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
+        let ax: f64 = tikz
+            .lines()
+            .find(|l| l.contains("(A) at ("))
+            .unwrap()
+            .split(" at (")
+            .nth(1)
+            .unwrap()
+            .split(',')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(
+            (x0 - (ax - BOX_PAD)).abs() < 1e-9,
+            "box edge follows the column: {x0} vs {ax}"
+        );
     }
 }

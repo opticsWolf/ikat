@@ -547,6 +547,39 @@ fn est_half(label: &str) -> f64 {
     est_width(label) / 2.0 + 0.3
 }
 
+/// Placed node centers after the collision pass, plus each node's
+/// label-derived box half-width (the router's box model).
+///
+/// The rank axis is the layered placer's and is never touched: `TD`
+/// keeps its rows, `LR` its columns, so the flow keeps its direction
+/// and elements that shared a row still do. Only the cross axis
+/// moves, and only for a rank whose label boxes really overlapped —
+/// a clear diagram comes back byte-identical.
+pub(crate) fn place_nodes(g: &Graph, depth: &[usize]) -> (Vec<(f64, f64)>, Vec<f64>) {
+    let xy = layered_xy(g, depth);
+    let half: Vec<f64> = g
+        .nodes
+        .iter()
+        .map(|n| crate::layout::box_half_w(est_width(&n.label)))
+        .collect();
+    // A node's box is `half` wide across the flow and one line tall
+    // along it, so the sweep's cross-axis extent is the label width
+    // for `TD` and the constant line height for `LR`.
+    let (mut cross, sweep_half): (Vec<f64>, Vec<f64>) = match g.direction {
+        Direction::Td => (xy.iter().map(|p| p.0).collect(), half.clone()),
+        Direction::Lr => (
+            xy.iter().map(|p| p.1).collect(),
+            vec![crate::layout::NODE_HALF_H; g.nodes.len()],
+        ),
+    };
+    crate::layout::separate_ranks(depth, &mut cross, &sweep_half);
+    let placed = match g.direction {
+        Direction::Td => (0..xy.len()).map(|i| (cross[i], xy[i].1)).collect(),
+        Direction::Lr => (0..xy.len()).map(|i| (xy[i].0, cross[i])).collect(),
+    };
+    (placed, half)
+}
+
 /// Full `tikzpicture` with adaptation notes: cluster-fit expansions
 /// report here (the caller prefixes fence context). Direct callers
 /// (`flowchart_to_tikz`, the Python binding, `ikat layout`) keep the
@@ -570,7 +603,7 @@ pub(crate) fn flowchart_to_tikz_impl(
     }
     let (g, boxes) = parse(src, base_line)?;
     let depth = depths(&g);
-    let xy = layered_xy(&g, &depth);
+    let (xy, half_w) = place_nodes(&g, &depth);
 
     let mut out = String::from(crate::emit::PICTURE_HEAD);
     for (i, n) in g.nodes.iter().enumerate() {
@@ -631,10 +664,14 @@ pub(crate) fn flowchart_to_tikz_impl(
         .map(|(i, n)| {
             (
                 n.id.clone(),
-                crate::layout::node_box_w(xy[i].0, xy[i].1, est_width(&n.label)),
+                crate::layout::node_box_hw(xy[i].0, xy[i].1, half_w[i]),
             )
         })
         .collect();
+    // Everything an edge label must stay clear of: the node boxes
+    // first, then the labels placed before it (source order — the
+    // deterministic tie-break when two labels want the same slot).
+    let mut taken: Vec<(f64, f64, f64, f64)> = node_boxes.iter().map(|(_, r)| *r).collect();
     for e in &g.edges {
         let style = match e.style {
             EdgeStyle::Arrow => "->",
@@ -656,18 +693,55 @@ pub(crate) fn flowchart_to_tikz_impl(
         // line is then the exact historical one (golden parity).
         match crate::layout::route_edge(&e.from, &e.to, xy[ai], xy[bi], &node_boxes, e.line, &e.stmt)? {
             None => {
+                // Straight edge: the historical line, unless the
+                // knockout had to leave its midpoint.
+                let mut moved = None;
                 if let Some(lbl) = &e.label {
-                    out.push_str(&format!(
-                        "  \\draw[{style}] ({}) -- ({}) {};\n",
-                        e.from,
-                        e.to,
-                        edge_label_node(lbl)
-                    ));
-                } else {
-                    out.push_str(&format!(
-                        "  \\draw[{style}] ({}) -- ({});\n",
-                        e.from, e.to
-                    ));
+                    let hw = crate::layout::label_half_w(est_width(lbl));
+                    let (cx, cy) = (
+                        (xy[ai].0 + xy[bi].0) / 2.0,
+                        (xy[ai].1 + xy[bi].1) / 2.0 + crate::layout::ABOVE_OFFSET,
+                    );
+                    // The default slot is tried first, so a clear
+                    // label keeps `midway,above` byte for byte.
+                    let boxed =
+                        |x: f64, y: f64| crate::layout::centred_box(x, y, hw, crate::layout::LABEL_HALF_H);
+                    match crate::layout::label_slot(cx, cy, hw, &taken) {
+                        Some(crate::layout::Slot::Keep) => taken.push(boxed(cx, cy)),
+                        Some(crate::layout::Slot::Move(x, y)) => {
+                            taken.push(boxed(x, y));
+                            moved = Some((x, y));
+                        }
+                        None => {
+                            // Warn and render: the knockout still
+                            // covers the line it sits on.
+                            notes.push(format!(
+                                "line {}: edge label `{lbl}` has no clear slot left; kept above the midpoint",
+                                e.line
+                            ));
+                            taken.push(boxed(cx, cy));
+                        }
+                    }
+                }
+                match (&e.label, moved) {
+                    (Some(lbl), Some((x, y))) => {
+                        out.push_str(&format!("  \\draw[{style}] ({}) -- ({});\n", e.from, e.to));
+                        out.push_str(&format!(
+                            "  {}\n",
+                            crate::emit::placed_label_node(lbl, x, y)
+                        ));
+                    }
+                    (Some(lbl), None) => {
+                        out.push_str(&format!(
+                            "  \\draw[{style}] ({}) -- ({}) {};\n",
+                            e.from,
+                            e.to,
+                            edge_label_node(lbl)
+                        ));
+                    }
+                    (None, _) => {
+                        out.push_str(&format!("  \\draw[{style}] ({}) -- ({});\n", e.from, e.to));
+                    }
                 }
             }
             Some((mx, my)) => {
@@ -676,9 +750,27 @@ pub(crate) fn flowchart_to_tikz_impl(
                     e.from, e.to
                 ));
                 if let Some(lbl) = &e.label {
+                    let hw = crate::layout::label_half_w(est_width(lbl));
+                    let (x, y) = match crate::layout::label_slot(mx, my, hw, &taken) {
+                        Some(crate::layout::Slot::Move(x, y)) => (x, y),
+                        Some(crate::layout::Slot::Keep) => (mx, my),
+                        None => {
+                            notes.push(format!(
+                                "line {}: edge label `{lbl}` has no clear slot left; kept at the bend",
+                                e.line
+                            ));
+                            (mx, my)
+                        }
+                    };
+                    taken.push(crate::layout::centred_box(
+                        x,
+                        y,
+                        hw,
+                        crate::layout::LABEL_HALF_H,
+                    ));
                     out.push_str(&format!(
                         "  {}\n",
-                        crate::emit::placed_label_node(lbl, mx, my)
+                        crate::emit::placed_label_node(lbl, x, y)
                     ));
                 }
             }
@@ -905,5 +997,148 @@ mod tests {
         }
         let tikz = flowchart_to_tikz(&src, 1).unwrap();
         assert!(tikz.contains("\\node (n11) at (0.0,-26.4)"), "depth 11 placed, got tail:\n{}", &tikz[tikz.len().saturating_sub(300)..]);
+    }
+    const WIDE_RANK: &str = "graph TD\na[quarterly revenue by region and channel]-->d[merge]\nb[quarterly margin by segment and quarter]-->d\nc[headcount plan by team for next year]-->d";
+
+    /// A node's placed centre, read off the emitted picture: the tests
+    /// assert on output coordinates, never on the internals.
+    fn node_xy(tikz: &str, id: &str) -> (f64, f64) {
+        let pat = format!("({id}) at (");
+        let line = tikz
+            .lines()
+            .find(|l| l.contains(&pat) && l.contains("node ("))
+            .unwrap_or_else(|| panic!("no node {id} in\n{tikz}"));
+        let rest = line.split(" at (").nth(1).unwrap();
+        let (x, rest) = rest.split_once(',').unwrap();
+        let y = rest.split(')').next().unwrap();
+        (x.parse().unwrap(), y.parse().unwrap())
+    }
+
+    fn on_grid(v: f64) -> bool {
+        (v - crate::layout::snap_cm(v)).abs() < 1e-9
+    }
+
+    #[test]
+    fn wide_labels_in_one_rank_are_pushed_apart() {
+        let tikz = flowchart_to_tikz(WIDE_RANK, 1).unwrap();
+        let hw = crate::layout::box_half_w(est_width("quarterly revenue by region and channel"));
+        // The premise: these boxes collide on the layered 4.2cm pitch.
+        assert!(2.0 * hw > 4.2, "labels wide enough to overlap, hw={hw}");
+        let (ax, ay) = node_xy(&tikz, "a");
+        let (bx, _) = node_xy(&tikz, "b");
+        let (cx, _) = node_xy(&tikz, "c");
+        let (dx, dy) = node_xy(&tikz, "d");
+        assert!(ax < bx && bx < cx, "source order kept: {ax} {bx} {cx}");
+        assert!(
+            bx - ax >= 2.0 * hw + crate::layout::MIN_GAP_CM - 0.11,
+            "pushed past the overlap: {ax} {bx}"
+        );
+        // Re-centred: the widened rank is symmetric about the flow axis.
+        assert!((ax + cx).abs() <= 0.11, "re-centred, got {ax} {cx}");
+        // Rows stay rows: siblings share their rank line, the join
+        // keeps the next one, and everything lands on the printed grid.
+        assert_eq!(ay, node_xy(&tikz, "b").1);
+        assert_eq!(ay, node_xy(&tikz, "c").1);
+        assert!((dy - (ay - DY)).abs() < 1e-9, "rank axis untouched: {dy} {ay}");
+        assert_eq!(dx, 0.0, "the lone node of its rank keeps the axis");
+        for (x, y) in [(ax, ay), (bx, ay), (cx, ay), (dx, dy)] {
+            assert!(on_grid(x) && on_grid(y), "on grid: {x},{y}");
+        }
+        crate::layout::probe::assert_clear("wide rank", &tikz);
+    }
+
+    #[test]
+    fn no_box_pair_overlaps_on_the_fixtures() {
+        // Nodes, node labels and edge labels, every pair, on fixtures
+        // that cover the grammar's shapes: wide ranks, a diamond,
+        // fan out, a join, a subgraph box, LR columns, edge labels.
+        for (what, src) in [
+            ("wide rank", WIDE_RANK),
+            ("read questions", READ_Q),
+            (
+                "three labels",
+                "graph TD\nq{\"Which question?\"}\nav[\"true at v\"]\nar[\"believed at r\"]\nrc[\"believed by L\"]\nboth[\"both instants\"]\nq -->|\"true at v\"| av\nq -->|\"believed at r\"| ar\nq -->|\"believed by L\"| rc\nav -->|\"compose\"| both\nar -->|\"compose\"| both",
+            ),
+            (
+                "lr ledger",
+                "graph LR\nactor[\"Write Actor\"]\nlinks[\"links\"]\ntlog[\"transaction_log\"]\ncur[\"links_current\"]\nreads[\"reads\"]\nactor -->|\"INSERT\"| links\nactor -->|\"triggers log\"| tlog\nlinks -->|\"deterministic projection\"| cur\ntlog -->|\"fold to r\"| reads",
+            ),
+            (
+                "fan out",
+                "graph TD\nA[x]-->B[beta] & C[gamma]\nB-->D[delta]\nC-->D",
+            ),
+            (
+                "subgraph",
+                "graph TD\nsubgraph ours[Our box]\na[a short one]-->b[a much longer label here]\nend\nb-->c[tail]",
+            ),
+            ("chain", "graph TD\na[alpha]-->b[beta]-->c[gamma]"),
+        ] {
+            let tikz = flowchart_to_tikz(src, 1).unwrap();
+            crate::layout::probe::assert_clear(what, &tikz);
+        }
+    }
+
+    #[test]
+    fn same_input_same_picture() {
+        // Byte determinism, wide rank and label nudges included.
+        for src in [WIDE_RANK, READ_Q] {
+            assert_eq!(
+                flowchart_to_tikz(src, 1).unwrap(),
+                flowchart_to_tikz(src, 1).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn colliding_edge_labels_leave_the_midpoint() {
+        // Three siblings in one rank, three labels on the same row:
+        // they struck each other before the nudge.
+        let src = "graph TD\nq{\"Which question?\"}\nav[\"true at v\"]\nar[\"believed at r\"]\nrc[\"believed by L\"]\nq -->|\"true at v\"| av\nq -->|\"believed at r\"| ar\nq -->|\"believed by L\"| rc";
+        let tikz = flowchart_to_tikz(src, 1).unwrap();
+        assert!(
+            tikz.matches("node[midway").count() < 3,
+            "a label left its midpoint, got:\n{tikz}"
+        );
+        crate::layout::probe::assert_clear("three labels", &tikz);
+    }
+
+    #[test]
+    fn clear_diagrams_keep_every_historical_byte() {
+        // The parity gate: no overlap means no nudge and no note.
+        let tikz =
+            flowchart_to_tikz("graph TD\na[alpha]-->|go| b[beta]\nb-->c[gamma]", 1)
+                .unwrap();
+        assert_eq!(
+            tikz.matches("node[midway").count(),
+            1,
+            "the label stayed above its own line"
+        );
+        assert_eq!(
+            tikz.matches("node[fill=white").count(),
+            0,
+            "no absolute label, got:\n{tikz}"
+        );
+        let mut notes = Vec::new();
+        flowchart_to_tikz_impl("graph TD\na[alpha]-->b[beta]", 1, &mut notes).unwrap();
+        assert!(notes.is_empty(), "quiet diagram, no notes: {notes:?}");
+    }
+    #[test]
+    fn placed_labels_end_with_a_semicolon() {
+        // A `\\node ... at (x,y) {text}` without its semicolon makes
+        // TikZ refuse the whole picture ("Did you forget a
+        // semicolon?"), which pdflatex proved on the demo figure: every
+        // absolute label the emitters write is terminated.
+        let src = "graph TD\nq{\"Which question?\"}\nav[\"true at v\"]\nar[\"believed at r\"]\nrc[\"believed by L\"]\nq -->|\"true at v\"| av\nq -->|\"believed at r\"| ar\nq -->|\"believed by L\"| rc";
+        let tikz = flowchart_to_tikz(src, 1).unwrap();
+        let placed: Vec<&str> = tikz
+            .lines()
+            .filter(|l| l.contains("node[fill=white"))
+            .collect();
+        assert_eq!(placed.len(), 1, "one nudged label, got:\n{tikz}");
+        assert!(
+            placed[0].trim_end().ends_with(';'),
+            "terminated: {}",
+            placed[0]
+        );
     }
 }
