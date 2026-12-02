@@ -90,12 +90,13 @@ def test_ensure_installs_then_reprobes(monkeypatch):
         if cmd[0] == "kpsewhich":
             P.stdout = "/tex/latex/pgfplots/pgfplots.sty\n" if state["installed"] else ""
             return P()
-        assert cmd[:2] == ["tlmgr", "install"]
+        # The resolved path from shutil.which, not bare "tlmgr" (tlmgr.bat on Windows).
+        assert cmd[:2] == ["/bin/tlmgr", "install"]
         assert cmd[2:] == ["pgfplots"]
         state["installed"] = True
         return P()
 
-    monkeypatch.setattr(texenv.shutil, "which", lambda _: "/bin/x")
+    monkeypatch.setattr(texenv.shutil, "which", lambda name: "/bin/" + name)
     monkeypatch.setattr(texenv.subprocess, "run", fake_run)
     rep = ensure_tex_packages("\\usepackage{pgfplots}\n")
     assert rep["ok"]

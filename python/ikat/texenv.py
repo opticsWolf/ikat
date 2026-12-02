@@ -73,12 +73,15 @@ def ensure(tex_source: str, install: bool = True) -> dict:
     if not rep["missing"] or not install:
         rep["hint"] = "" if rep["ok"] else MANUAL_HINT
         return rep
-    if shutil.which("tlmgr") is None:
+    # Resolved path, not bare "tlmgr": on Windows tlmgr is tlmgr.bat, which
+    # CreateProcess cannot launch by its bare name (WinError 2).
+    tlmgr = shutil.which("tlmgr")
+    if tlmgr is None:
         rep["hint"] = "tlmgr not on PATH. " + MANUAL_HINT
         return rep
     tlmgr_pkgs = sorted({pkg for f, pkg in rep["needs"] if f in rep["missing"]})
     p = subprocess.run(
-        ["tlmgr", "install", *tlmgr_pkgs],
+        [tlmgr, "install", *tlmgr_pkgs],
         capture_output=True, text=True, timeout=900,
     )
     if p.returncode == 0:

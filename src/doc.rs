@@ -1646,8 +1646,12 @@ pub fn build_document(md_text: &str, toml_src: &str, spec: &BuildSpec) -> Result
             } else {
                 format!("\\title{{{title}\\thanks{{{}}}}}", spec.title_thanks)
             },
-            if spec.authors.is_empty() {
+            // \IEEEauthorblockN exists only in IEEEtran; any other class
+            // would stop on an undefined control sequence.
+            if spec.authors.is_empty() && cfg.document.class == "IEEEtran" {
                 format!("\\author{{\\IEEEauthorblockN{{{}}}}}", spec.author)
+            } else if spec.authors.is_empty() {
+                format!("\\author{{{}}}", spec.author)
             } else {
                 format!("\\author{{{}}}", author_front(spec)?)
             },
@@ -2324,6 +2328,17 @@ mod tests {
         let err = author_front(&s).unwrap_err();
         assert!(err.msg.contains("affiliation 4"), "got: {}", err.msg);
         assert!(err.msg.contains("only 1 affiliations"), "got: {}", err.msg);
+    }
+
+    #[test]
+    fn scalar_author_is_plain_outside_ieeetran() {
+        let mut s = spec();
+        s.diagrams.clear();
+        s.table_captions.clear();
+        let toml = "[document]\nclass = \"article\"\ncolumns = 1\n";
+        let r = build_document("# T\n\nPara.\n", toml, &s).unwrap();
+        assert!(r.tex.contains("\\author{opticsWolf}"), "got: {}", r.tex);
+        assert!(!r.tex.contains("IEEEauthorblockN"));
     }
 
     #[test]
