@@ -208,8 +208,19 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
     let depth = mermaid::depths(&g);
     // Same placer as the flowcharts, same collision pass: state
     // labels never overlap either, and a clear diagram keeps its
-    // layered coordinates byte for byte.
-    let (xy, _) = mermaid::place_nodes(&g, &depth);
+    // layered coordinates byte for byte. Composites are frames, so
+    // their title band and bottom margin are reserved before the
+    // rows are pitched.
+    let frames: Vec<mermaid::Frame> = composites
+        .iter()
+        .map(|c| {
+            c.members
+                .iter()
+                .filter_map(|m| g.node_idx.get(m).copied())
+                .collect()
+        })
+        .collect();
+    let (xy, _, half_h) = mermaid::place_nodes(&g, &depth, &frames);
 
     let mut out = String::from(PICTURE_HEAD);
     for (i, n) in g.nodes.iter().enumerate() {
@@ -227,16 +238,32 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
         }
     }
     // Boxes second: layout is already frozen, members' coordinates
-    // are facts. Shared `cluster_box` geometry + `cluster_rect`
-    // rendering — the same numbers the flowchart subgraph boxes
-    // use (the box-label rule lives on `cluster_box`).
+    // are facts. Shared `cluster_box_fit_h` geometry + `cluster_rect`
+    // rendering — the same numbers the flowchart subgraph boxes use
+    // (the box-label rule lives on the cluster box). Member heights
+    // come from the same per-node model as the flowchart's, so a
+    // two-line state cannot spill out of its composite.
     for c in &composites {
-        let pts: Vec<(f64, f64)> = c
+        let placed: Vec<(f64, f64, f64, f64)> = c
             .members
             .iter()
-            .filter_map(|m| g.node_idx.get(m).map(|&i| xy[i]))
+            .filter_map(|m| {
+                g.node_idx.get(m).map(|&i| {
+                    (
+                        xy[i].0,
+                        xy[i].1,
+                        mermaid::est_box_half_w(&g.nodes[i].label),
+                        half_h[i],
+                    )
+                })
+            })
             .collect();
-        let Some((r, at)) = crate::layout::cluster_box(&pts) else {
+        let pts: Vec<(f64, f64)> = placed.iter().map(|p| (p.0, p.1)).collect();
+        let half_ws: Vec<f64> = placed.iter().map(|p| p.2).collect();
+        let half_hs: Vec<f64> = placed.iter().map(|p| p.3).collect();
+        let Some((r, at)) =
+            crate::layout::cluster_box_fit_h(&pts, &half_ws, &half_hs, 0.0)
+        else {
             return Err(Error::new(
                 format!("composite `{}` has no placed members", c.name),
                 c.line,

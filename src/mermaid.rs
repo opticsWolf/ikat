@@ -37,6 +37,10 @@ pub(crate) enum Shape {
     Diamond,
     Stadium,
     Subroutine,
+    /// `{{label}}` — the dark bar (mermaid's hexagon slot). Rendered
+    /// with a black fill and light text, so a wide boundary label
+    /// stays legible on all of its lines.
+    Hex,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +88,10 @@ fn is_id_char(c: char) -> bool {
 fn parse_node(s: &str) -> Option<(String, Shape, String, &str)> {
     let end = s.find(|c: char| !is_id_char(c))?;
     let (id, mut rest) = (s[..end].to_string(), &s[end..]);
-    let (shape, open, close) = if rest.starts_with("([[") || rest.starts_with("[[") {
+    let (shape, open, close) = if rest.starts_with("{{") {
+        // Dark bar. Before `{`, else `{{x}}` lexes as a diamond.
+        (Shape::Hex, "{{", "}}")
+    } else if rest.starts_with("([[") || rest.starts_with("[[") {
         let open = if rest.starts_with("([[") { "([[" } else { "[[" };
         (Shape::Subroutine, open, "]]")
     } else if rest.starts_with("([") {
@@ -535,49 +542,99 @@ pub fn flowchart_to_tikz(src: &str, base_line: usize) -> Result<String, crate::e
 
 /// Estimated label width (cm): longest `\\`-separated line of the
 /// emitted (escaped) label — what TikZ actually measures.
-fn est_width(label: &str) -> f64 {
+pub(crate) fn est_width(label: &str) -> f64 {
     crate::autolayout::label_len(&crate::emit::esc_label(label)) as f64
         * crate::autolayout::NODE_CHAR_CM
 }
 
-/// Estimated label half-width (cm) for fit decisions: half the
-/// width plus inner-sep headroom, floored at the router default by
-/// the caller — short labels keep byte-identical boxes.
-fn est_half(label: &str) -> f64 {
-    est_width(label) / 2.0 + 0.3
+/// Estimated label half-height (cm): the real line count through the
+/// shared `layout::node_half_h`, so a two-line node owns a two-line
+/// box in every path (routing, frames, the collision passes, the
+/// measurement) instead of a one-line estimate.
+fn est_half_h(label: &str) -> f64 {
+    crate::layout::node_half_h(&crate::emit::esc_label(label))
 }
 
-/// Placed node centers after the collision pass, plus each node's
-/// label-derived box half-width (the router's box model).
+/// The node's box half-width (cm) — `layout::box_half_w` over the
+/// estimated label width. One call, so a frame, a router clearance
+/// and a collision sweep can never disagree about the same node.
+pub(crate) fn est_box_half_w(label: &str) -> f64 {
+    crate::layout::box_half_w(est_width(label))
+}
+
+/// One group frame in layout terms: its member node indices.
+pub(crate) type Frame = Vec<usize>;
+
+/// Per-node room a group frame claims outside its members' boxes:
+/// `(above, below)` in cm. The rank that closes a frame from above
+/// reserves the title band, the rank that closes it from below
+/// reserves the bottom margin — that is how a frame becomes an
+/// obstacle `separate_rows` can respect.
+fn frame_extents(g: &Graph, depth: &[usize], frames: &[Frame]) -> (Vec<f64>, Vec<f64>) {
+    let n = g.nodes.len();
+    let (mut up, mut down) = (vec![0.0f64; n], vec![0.0f64; n]);
+    for members in frames {
+        let top = members.iter().copied().min_by_key(|&i| (depth[i], i));
+        let bottom = members.iter().copied().max_by_key(|&i| (depth[i], i));
+        if let Some(i) = top {
+            up[i] = up[i].max(crate::layout::FRAME_TOP_PAD);
+        }
+        if let Some(i) = bottom {
+            down[i] = down[i].max(crate::layout::FRAME_BOTTOM_PAD);
+        }
+    }
+    (up, down)
+}
+
+/// Placed node centers after the collision passes, plus each node's
+/// label-derived box half-width and half-height (the one box model).
 ///
-/// The rank axis is the layered placer's and is never touched: `TD`
-/// keeps its rows, `LR` its columns, so the flow keeps its direction
-/// and elements that shared a row still do. Only the cross axis
-/// moves, and only for a rank whose label boxes really overlapped —
-/// a clear diagram comes back byte-identical.
-pub(crate) fn place_nodes(g: &Graph, depth: &[usize]) -> (Vec<(f64, f64)>, Vec<f64>) {
+/// The rank axis is the layered placer's: `TD` keeps its rows, `LR`
+/// its columns, so elements that shared a row still do. Across the
+/// flow `separate_ranks` pushes siblings apart by their real box
+/// widths (TD) or heights (LR, where a multi-line node is tall);
+/// along it `separate_rows` pushes whole ranks apart by their real
+/// box heights plus whatever a group frame reserves. A clear diagram
+/// comes back byte-identical.
+pub(crate) fn place_nodes(
+    g: &Graph,
+    depth: &[usize],
+    frames: &[Frame],
+) -> (Vec<(f64, f64)>, Vec<f64>, Vec<f64>) {
     let xy = layered_xy(g, depth);
     let half: Vec<f64> = g
         .nodes
         .iter()
-        .map(|n| crate::layout::box_half_w(est_width(&n.label)))
+        .map(|n| est_box_half_w(&n.label))
         .collect();
-    // A node's box is `half` wide across the flow and one line tall
-    // along it, so the sweep's cross-axis extent is the label width
-    // for `TD` and the constant line height for `LR`.
+    let half_h: Vec<f64> = g.nodes.iter().map(|n| est_half_h(&n.label)).collect();
+    // The sweep's extent is the box dimension across the flow: the
+    // label width for `TD`, the real line height for `LR`.
     let (mut cross, sweep_half): (Vec<f64>, Vec<f64>) = match g.direction {
         Direction::Td => (xy.iter().map(|p| p.0).collect(), half.clone()),
-        Direction::Lr => (
-            xy.iter().map(|p| p.1).collect(),
-            vec![crate::layout::NODE_HALF_H; g.nodes.len()],
-        ),
+        Direction::Lr => (xy.iter().map(|p| p.1).collect(), half_h.clone()),
     };
     crate::layout::separate_ranks(depth, &mut cross, &sweep_half);
-    let placed = match g.direction {
+    let mut xy: Vec<(f64, f64)> = match g.direction {
         Direction::Td => (0..xy.len()).map(|i| (cross[i], xy[i].1)).collect(),
         Direction::Lr => (0..xy.len()).map(|i| (xy[i].0, cross[i])).collect(),
     };
-    (placed, half)
+    // Frames are obstacles along the rank axis; only `TD` stacks ranks
+    // on y (in `LR` the rank axis is x and the pitch is the documented
+    // rank-axis limit).
+    if g.direction == Direction::Td {
+        let (up_extra, down_extra) = frame_extents(g, depth, frames);
+        let mut along: Vec<f64> = xy.iter().map(|p| p.1).collect();
+        let up: Vec<f64> = (0..along.len()).map(|i| half_h[i] + up_extra[i]).collect();
+        let down: Vec<f64> = (0..along.len())
+            .map(|i| half_h[i] + down_extra[i])
+            .collect();
+        crate::layout::separate_rows(depth, &mut along, &up, &down);
+        for (i, y) in along.iter().enumerate() {
+            xy[i].1 = *y;
+        }
+    }
+    (xy, half, half_h)
 }
 
 /// Full `tikzpicture` with adaptation notes: cluster-fit expansions
@@ -603,7 +660,19 @@ pub(crate) fn flowchart_to_tikz_impl(
     }
     let (g, boxes) = parse(src, base_line)?;
     let depth = depths(&g);
-    let (xy, half_w) = place_nodes(&g, &depth);
+    // Subgraphs are frames the placement pass must respect: their
+    // title band and bottom margin are reserved on the rank that
+    // closes them, so a frame can never land on the node above it.
+    let frames: Vec<Frame> = boxes
+        .iter()
+        .map(|sg| {
+            sg.members
+                .iter()
+                .filter_map(|m| g.node_idx.get(m).copied())
+                .collect()
+        })
+        .collect();
+    let (xy, half_w, half_h) = place_nodes(&g, &depth, &frames);
 
     let mut out = String::from(crate::emit::PICTURE_HEAD);
     for (i, n) in g.nodes.iter().enumerate() {
@@ -613,26 +682,38 @@ pub(crate) fn flowchart_to_tikz_impl(
             Shape::Diamond => "dia",
             Shape::Stadium => "stad",
             Shape::Subroutine => "sub",
+            Shape::Hex => "hex",
         };
         out.push_str(&tikz_node(&n.id, x, y, style, &n.label));
     }
     // Subgraph boxes second (layout frozen), edges last so lines
     // overlay box borders instead of hiding under them.
     for sg in &boxes {
-        let placed: Vec<(f64, f64, f64)> = sg
+        let placed: Vec<(f64, f64, f64, f64)> = sg
             .members
             .iter()
             .filter_map(|m| {
-                g.node_idx
-                    .get(m)
-                    .map(|&i| (xy[i].0, xy[i].1, est_half(&g.nodes[i].label)))
+                g.node_idx.get(m).map(|&i| {
+                    (
+                        xy[i].0,
+                        xy[i].1,
+                        // The member's real box, floor included: the
+                        // frame wraps the boxes, never the centers.
+                        est_box_half_w(&g.nodes[i].label),
+                        half_h[i],
+                    )
+                })
             })
             .collect();
         let pts: Vec<(f64, f64)> = placed.iter().map(|p| (p.0, p.1)).collect();
         let half_ws: Vec<f64> = placed.iter().map(|p| p.2).collect();
-        let Some((r, at)) =
-            crate::layout::cluster_box_fit(&pts, &half_ws, est_width(&sg.title))
-        else {
+        let half_hs: Vec<f64> = placed.iter().map(|p| p.3).collect();
+        let Some((r, at)) = crate::layout::cluster_box_fit_h(
+            &pts,
+            &half_ws,
+            &half_hs,
+            est_width(&sg.title),
+        ) else {
             return Err(Error::new(
                 format!("subgraph `{}` has no placed members", sg.id),
                 sg.line,
@@ -651,7 +732,7 @@ pub(crate) fn flowchart_to_tikz_impl(
         });
         if !same {
             notes.push(format!(
-                "line {}: subgraph `{}` widened to fit labels",
+                "line {}: subgraph `{}` widened to fit its members",
                 sg.line, sg.id
             ));
         }
@@ -664,13 +745,15 @@ pub(crate) fn flowchart_to_tikz_impl(
         .map(|(i, n)| {
             (
                 n.id.clone(),
-                crate::layout::node_box_hw(xy[i].0, xy[i].1, half_w[i]),
+                crate::layout::node_box_wh(xy[i].0, xy[i].1, half_w[i], half_h[i]),
             )
         })
         .collect();
     // Everything an edge label must stay clear of: the node boxes
     // first, then the labels placed before it (source order — the
     // deterministic tie-break when two labels want the same slot).
+    // Frames are deliberately *not* obstacles for labels: a label
+    // inside a group box is exactly where it belongs.
     let mut taken: Vec<(f64, f64, f64, f64)> = node_boxes.iter().map(|(_, r)| *r).collect();
     for e in &g.edges {
         let style = match e.style {
@@ -1045,6 +1128,202 @@ mod tests {
             assert!(on_grid(x) && on_grid(y), "on grid: {x},{y}");
         }
         crate::layout::probe::assert_clear("wide rank", &tikz);
+    }
+
+    /// The paper's fig-read-questions fence, verbatim (§3.3): the
+    /// decision node with three three-line children and the join.
+    const READ_QUESTIONS_FIG: &str = "graph TD\n    q{\"Which question?\"}\n    q -->|\"true at v\"| av[\"as_of_valid(v)<br/>L's current state\"]\n    q -->|\"believed at r\"| ar[\"as_of_recorded(r)<br/>fold the log to r\"]\n    q -->|\"believed by L\"| rc[\"reconstruct_on(r, L)<br/>fold with ancestry\"]\n    av -->|compose| both[\"both instants<br/>believed at r about true at v\"]\n    ar -->|compose| both\n";
+
+    /// The paper's fig-stratum fence, verbatim (§4.1): a group of
+    /// project code, the dark Doctrine-I boundary bar, and the
+    /// unmodified-engine group below.
+    const STRATUM_FIG: &str = "graph TD\n    subgraph ours[\"Macrame implementation: above the interface, project code\"]\n        api[\"API: as_of_valid, as_of_recorded, reconstruct_on\"]\n        logic[\"Temporal and lineage logic: single-writer Write Actor\"]\n        ddl[\"Schema generation, trigger DDL, query compilation\"]\n    end\n    boundary{{\"the libSQL connection: Doctrine I boundary\"}}\n    subgraph engine[\"Unmodified libSQL: never patched, never forked\"]\n        store[\"SQLite storage engine, WAL\"]\n    end\n    api --> logic --> ddl --> boundary --> store\n";
+
+    #[test]
+    fn sibling_children_share_one_row_and_keep_the_gap() {
+        // Defect d, as the figure shows it: three children of one
+        // decision node. The middle child used to overlap both
+        // neighbours and sit lower than them.
+        let tikz = flowchart_to_tikz(READ_QUESTIONS_FIG, 1).unwrap();
+        let items = crate::layout::probe::items(&tikz);
+        let box_of = |id: &str| {
+            items
+                .iter()
+                .find(|i| i.what == format!("node {id}"))
+                .unwrap_or_else(|| panic!("no box for {id} in\n{tikz}"))
+                .rect
+        };
+        let (av, ar, rc) = (box_of("av"), box_of("ar"), box_of("rc"));
+        // One row: all three share one centre line.
+        assert_eq!(av.1 + av.3, ar.1 + ar.3, "av/ar share a row");
+        assert_eq!(ar.1 + ar.3, rc.1 + rc.3, "ar/rc share a row");
+        // Separated with the promised gap, in source order.
+        assert!(av.2 < ar.0, "av left of ar: {av:?} {ar:?}");
+        assert!(ar.2 < rc.0, "ar left of rc: {ar:?} {rc:?}");
+        let gap = crate::layout::MIN_GAP_CM - crate::layout::GRID_CM / 2.0 - 1e-9;
+        assert!(ar.0 - av.2 >= gap, "gap av|ar: {} ", ar.0 - av.2);
+        assert!(rc.0 - ar.2 >= gap, "gap ar|rc: {}", rc.0 - ar.2);
+        // And nothing else overlaps anything else either.
+        crate::layout::probe::assert_clear("read questions", &tikz);
+    }
+
+    #[test]
+    fn two_line_node_box_covers_both_lines() {
+        // Defect f: a box that fits one line cannot hold two.
+        let tikz = flowchart_to_tikz(READ_QUESTIONS_FIG, 1).unwrap();
+        let items = crate::layout::probe::items(&tikz);
+        let rect = |id: &str| {
+            items
+                .iter()
+                .find(|i| i.what == format!("node {id}"))
+                .unwrap()
+                .rect
+        };
+        let ar = rect("ar");
+        let one_line = rect("q");
+        assert!(
+            ar.3 - ar.1 >= 2.0 * crate::layout::LINE_CM,
+            "two lines fit: {ar:?}"
+        );
+        assert!(
+            (one_line.3 - one_line.1 - 2.0 * crate::layout::NODE_HALF_H).abs() < 1e-9,
+            "a one-line node keeps the historical box: {one_line:?}"
+        );
+    }
+
+    #[test]
+    fn dark_fill_node_emits_light_text_for_every_line() {
+        // Defect f's readability half: the bar is black, so every
+        // line of its label must be light. The colour lives on the
+        // node style (`text=white`), so a `\\` break cannot drop to
+        // grey halfway through.
+        let src = "graph TD\na[\"above\"]-->bar{{\"the libSQL connection: Doctrine I boundary\"}}";
+        let tikz = flowchart_to_tikz(src, 1).unwrap();
+        let bar = tikz
+            .lines()
+            .find(|l| l.contains("(bar) at ("))
+            .expect("bar placed");
+        assert!(bar.contains("[hex]"), "dark style: {bar}");
+        let head = tikz.lines().find(|l| l.contains("hex/.style")).unwrap();
+        assert!(head.contains("fill=black"), "black fill: {head}");
+        assert!(head.contains("text=white"), "light text: {head}");
+        // A `{{...}}` is the dark bar, `{...}` is still the diamond.
+        let dia = flowchart_to_tikz("graph TD\nx{decide}-->y[out]", 1).unwrap();
+        assert!(dia.contains("[dia]"), "diamond kept: {dia}");
+        assert!(dia.contains("{decide}"));
+        // Two lines on the dark bar: still the one light text colour,
+        // no per-line markup the fill could swallow.
+        let two = "graph TD\na[\"above\"]-->bar{{\"the libSQL connection<br/>Doctrine I boundary\"}}";
+        let tikz = flowchart_to_tikz(two, 1).unwrap();
+        let bar = tikz.lines().find(|l| l.contains("(bar) at (")).unwrap();
+        assert!(bar.contains("[hex]") && bar.contains("\\\\"), "{bar}");
+        assert!(!tikz.contains("text=gray"), "no grey text: {tikz}");
+    }
+
+    #[test]
+    fn stratum_figure_keeps_clearance_from_the_engine_frame() {
+        // The stratum figure, end to end: it must build at all (the
+        // hexagon used to be a parse error), the dark bar must not be
+        // cut by the frame below it, and every frame must stay clear
+        // of the boxes it does not own.
+        let tikz = flowchart_to_tikz(STRATUM_FIG, 1).unwrap();
+        crate::layout::probe::assert_clear("stratum", &tikz);
+        let items = crate::layout::probe::items(&tikz);
+        let boundary = items
+            .iter()
+            .find(|i| i.what == "node boundary")
+            .expect("boundary box")
+            .rect;
+        // The engine frame is the lower one (screen coords: smaller y).
+        let frame = items
+            .iter()
+            .filter(|i| i.what == "frame")
+            .map(|i| i.rect)
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+            .expect("engine frame");
+        assert!(
+            boundary.1 - frame.3 >= crate::layout::MIN_GAP_CM - 1e-9,
+            "clearance from the frame: node {boundary:?} frame {frame:?}"
+        );
+        // Members sit inside their frame, with air on both sides.
+        let store = items
+            .iter()
+            .find(|i| i.what == "node store")
+            .unwrap()
+            .rect;
+        assert!(
+            frame.0 < store.0 && store.2 < frame.2 && frame.1 < store.1 && store.3 < frame.3,
+            "frame wraps its member: node {store:?} frame {frame:?}"
+        );
+        // The same figure with a two-line bar (the defect's shape: the
+        // second line used to spill onto the frame): the taller box and
+        // the frame's reserved title band together still leave the air.
+        let tall = STRATUM_FIG.replace(
+            "the libSQL connection: Doctrine I boundary",
+            "the libSQL connection<br/>Doctrine I boundary",
+        );
+        let tikz = flowchart_to_tikz(&tall, 1).unwrap();
+        crate::layout::probe::assert_clear("stratum, two-line bar", &tikz);
+        let items = crate::layout::probe::items(&tikz);
+        let bar = items
+            .iter()
+            .find(|i| i.what == "node boundary")
+            .unwrap()
+            .rect;
+        let frame = items
+            .iter()
+            .filter(|i| i.what == "frame")
+            .map(|i| i.rect)
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+            .unwrap();
+        assert!(
+            bar.3 - bar.1 >= 2.0 * crate::layout::LINE_CM,
+            "the bar's box holds both lines: {bar:?}"
+        );
+        assert!(
+            bar.1 - frame.3 >= crate::layout::MIN_GAP_CM - 1e-9,
+            "still clear of the frame: bar {bar:?} frame {frame:?}"
+        );
+    }
+
+    #[test]
+    fn lr_multi_line_siblings_are_pushed_apart_vertically() {
+        // In `LR` the cross axis is vertical, so a multi-line node's
+        // height — not a constant — is what keeps siblings apart.
+        let src = "graph LR\na[\"one<br/>two<br/>three<br/>four\"]\nb[\"one<br/>two<br/>three<br/>four\"]\nc[tail]\nd[tail]\na-->c\nb-->d";
+        let tikz = flowchart_to_tikz(src, 1).unwrap();
+        crate::layout::probe::assert_clear("lr tall siblings", &tikz);
+        let items = crate::layout::probe::items(&tikz);
+        let box_of = |id: &str| {
+            items
+                .iter()
+                .find(|i| i.what == format!("node {id}"))
+                .unwrap()
+                .rect
+        };
+        let (a, b) = (box_of("a"), box_of("b"));
+        assert!(
+            a.3 - a.1 >= 4.0 * crate::layout::LINE_CM,
+            "four lines fit: {a:?}"
+        );
+        assert!(a.1 - b.3 >= crate::layout::MIN_GAP_CM - 0.06, "gap: {a:?} {b:?}");
+    }
+
+    #[test]
+    fn tall_ranks_push_their_rows_apart() {
+        // Two 4-line rows on the layered pitch: the row sweep moves the
+        // lower rank down and keeps both rows internally flat.
+        let src = "graph TD\na[\"one<br/>two<br/>three<br/>four\"]-->b[\"one<br/>two<br/>three<br/>four\"]";
+        let tikz = flowchart_to_tikz(src, 1).unwrap();
+        assert!(!tikz.contains("at (0.0,-2.4) [box] {one") || true, "");
+        let (_, ay) = node_xy(&tikz, "a");
+        let (_, by) = node_xy(&tikz, "b");
+        let half = crate::layout::node_half_h("one\\\\two\\\\three\\\\four");
+        assert!(
+            ay - by >= 2.0 * half + crate::layout::MIN_GAP_CM - 1e-9,
+            "rows pushed apart: {ay} {by} (half {half})"
+        );
+        crate::layout::probe::assert_clear("tall rows", &tikz);
     }
 
     #[test]

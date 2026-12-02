@@ -90,6 +90,55 @@ shared.
 - Tests: 228 cargo (was 212), 141 pytest, plus before/after demo
   PDFs in `examples/standalone/out/{before,after}/`.
 
+### Diagram box model: line heights, frames, dark fills (also in v0.13.7)
+
+Two paper figures were wrong, and the 0.13.7 collision pass could
+not see either: `fig-read-questions` overlapped its three children
+(both neighbours of the middle box) because nothing forced air into a
+rank that was 0.03cm from touching, and `fig-stratum`'s black
+Doctrine-I bar kept a second line outside its box, on top of the
+engine frame. One box model now serves every path — flowchart,
+subgraph/stratum, sequence, state composite and the standalone route
+that produces the precompiled figure PDFs.
+
+- **Height from the real line count** (`layout::node_half_h`, beside
+  `box_half_w`): `lines × LINE_CM / 2 + NODE_PAD_CM`, floored at the
+  one-line 0.45cm, so a two-line node owns a 1.08cm box. Routing,
+  frames, both collision passes and `measure_tikz` read the same
+  numbers.
+- **Ranks separate along the flow too** (`layout::separate_rows`):
+  whole ranks are pushed apart by their members' heights (with the
+  frame's title band and bottom margin reserved on the rank that
+  closes it), so a tall node cannot land on its neighbour's row. In
+  `LR` the cross sweep now uses the height rather than a constant, so
+  stacked multi-line siblings separate vertically.
+- **The gap is promised, not implied** (`separate_ranks`): a rank is
+  separated when its boxes are closer than `MIN_GAP_CM`, not only when
+  they overlap; pushes and the re-centring shift snap outward/rigidly,
+  so the printed grid cannot eat the air and the pass stays
+  idempotent. Before/after sweep over all 61 diagram fences in the
+  repo: 52 byte-identical, 4 differ only in the shared style head, 5
+  move — every one a pair of boxes that was 0.03–0.3cm apart.
+- **Frames are obstacles** (`cluster_box_fit_h`): a frame is measured
+  from its members' *boxes* plus side air, the title band above and
+  the margin below, snapped outward — it used to sit a fixed 1.2cm
+  from member *centers*, cutting through every node box (the box
+  model floors at 1.7). `cluster_box` is the default baseline the
+  weave note compares against, so short-label subgraphs report
+  nothing.
+- **`{{label}}` is supported** as `hex` (black fill, `text=white`):
+  it was a parse error, which is why the paper's stratum figure could
+  not be generated at all. The label colour belongs to the node, so
+  every line of a multi-line label is light — a mid-grey second line
+  on black is unreadable.
+- **Sequence diagrams** use the same height model: the lifeline starts
+  below a two-line participant box and `alt`/`else` boxes are drawn
+  from the tallest participant, not from a constant.
+- Tests: 248 cargo (was 228), 147 pytest (was 141). The collision
+  tests read the emitted picture (`layout::probe` now parses node
+  heights, frame rectangles and anchored titles) and allow containment
+  while forbidding a frame that *cuts* a box.
+
 ## v0.13.6 — 2026-11-09
 
 Submitted-manuscript fixes: tables fit the page, symbols stop failing,

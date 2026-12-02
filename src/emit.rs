@@ -98,8 +98,16 @@ pub fn edge_label_node(lbl: &str) -> String {
 /// The shared `tikzpicture` head: arrow tip, base node style, and
 /// the box/diamond/stadium/subroutine vocabulary. One literal, all
 /// grammars — a style drift would break golden parity loudly.
+///
+/// `hex` is the dark-fill node (mermaid's `{{...}}`, the stratum's
+/// Doctrine-I boundary bar). Its `text=white` is the whole point: the
+/// label colour is a property of the *node*, so every line a `\\`
+/// break draws inherits the light colour — a second line can never
+/// come out as mid-grey on black. Contrast is 21:1, not an accident
+/// of the fill.
 pub const PICTURE_HEAD: &str =
-    "\\begin{tikzpicture}[>=Stealth,\n  every node/.style={align=center,font=\\small},\n  box/.style={draw,rounded corners=2pt,fill=gray!8},\n  dia/.style={draw,diamond,aspect=2,fill=blue!8},\n  stad/.style={draw,rounded corners=10pt,fill=gray!8},\n  sub/.style={draw,double,fill=gray!8}]\n";
+    "\\begin{tikzpicture}[>=Stealth,\n  every node/.style={align=center,font=\\small},\n  box/.style={draw,rounded corners=2pt,fill=gray!8},\n  dia/.style={draw,diamond,aspect=2,fill=blue!8},\n  stad/.style={draw,rounded corners=10pt,fill=gray!8},\n  sub/.style={draw,double,fill=gray!8},\n  hex/.style={draw,rounded corners=2pt,fill=black,text=white}]\n";
+
 
 /// Knockout label pinned at an absolute point (rerouted edges, and
 /// labels the collision pass moved: a point carries the label

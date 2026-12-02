@@ -1,6 +1,6 @@
 # ikat architecture
 
-Version 0.13.6 · 2026-11-09 · 212 cargo + 144 pytest green.
+Version 0.13.7 · 2026-12-02 · 248 cargo + 147 pytest green.
 
 Per-module test counts are deliberately not recorded here — they go
 stale every release that adds a test, which is every release.
@@ -88,11 +88,12 @@ The hand-off between the layers is narrow on purpose:
 
 Deliberately not mermaid: `graph TD`/`graph LR` with `-->`, `<-->`
 bidirectional and `==>` edges, `---` links, `|label|` edge labels
-(quoted labels strip), `&` fan-in/fan-out, `[]` box nodes and `{}`
-diamond nodes. Anything else — other directions, other node
-shapes, subgraphs, styling statements — is a string error naming
-the offending statement, because a diagram that almost renders is
-worse than one that refuses.
+(quoted labels strip), `&` fan-in/fan-out, `[]` box nodes, `{}`
+diamond nodes, `{{}}` dark boundary bars and `subgraph ID [title]`
+frames. Anything else — other directions, other node shapes,
+styling statements — is a string error naming the offending
+statement, because a diagram that almost renders is worse than one
+that refuses.
 
 Layout is deterministic layered (BFS depth from the roots, nodes
 ordered within a layer), so the same source always emits the same
@@ -172,6 +173,58 @@ for. Known limit, deliberate: a label wider than its rank pitch
 (`graph LR` with long labels) still overflows *along* the rank axis —
 the rank axis is fixed by design, so such a rank is measured, not
 moved.
+
+Phase D.3 (`layout.rs`, `mermaid.rs`, `emit.rs`, `sequence.rs`,
+`state.rs`, `autolayout.rs`): the box model became the *whole* box
+model, and every diagram path uses it — flowchart, subgraph/stratum,
+sequence, state composite, and the standalone route that produces
+the paper's precompiled figure PDFs.
+
+- **Height from the real line count** (`node_half_h`): a label's
+  box is `lines × LINE_CM / 2 + NODE_PAD_CM`, floored at the
+  historical one-line 0.45 so one-line diagrams keep their boxes
+  byte for byte. A two-line node used to be measured one line tall,
+  which is why a second line could spill out of its box and land on
+  the frame below (the stratum figure's Doctrine-I bar).
+- **`separate_rows`** owns the rank axis the way `separate_ranks`
+  owns the cross axis: whole ranks are pushed apart by their
+  members' real heights, never individually, so rows stay rows. An
+  LR rank sweeps on the *height* now (`separate_ranks` with
+  `node_half_h`), so stacked multi-line LR siblings separate
+  vertically instead of overlapping.
+- **The gap is the gap**: a rank is separated when its boxes are
+  closer than `MIN_GAP_CM`, not only when they overlap. Two boxes
+  0.03cm apart read as one thick border — the sibling crowding the
+  paper's read-questions figure — so the sweep guarantees the air,
+  snaps outward and applies its re-centring shift rigidly; a rank
+  already at `MIN_GAP_CM` is still untouched (52 of 61 repo fences
+  byte-identical; the five that move are boxes that were 0.03–0.3cm
+  apart, plus one 0.1cm edit each for grid snapping).
+- **Frames are obstacles**: a group frame is measured from its
+  members' *boxes* (`cluster_box_fit_h`: side air
+  `FRAME_SIDE_PAD`, title band `FRAME_TOP_PAD`, margin
+  `FRAME_BOTTOM_PAD`, rects snapped outward), so a frame wraps its
+  members instead of cutting through them, and the rank that closes
+  a frame reserves the title band — `separate_rows` takes those
+  per-node extras, in the flowchart subgraphs and the state
+  composites alike. `cluster_box` is the default-frame baseline the
+  weave note compares against, which is why short-label subgraphs
+  still report nothing.
+- **Dark fills take light text** (`emit::PICTURE_HEAD`): `{{label}}`
+  is the new `hex` style — black fill, `text=white` — and the label
+  colour is a property of the node, so *every* line a `\\` break
+  draws inherits it. `{{…}}` used to be a parse error (the paper's
+  stratum figure could not be generated at all), and a mid-grey
+  second line on black was unreadable.
+- **Measurement follows the height** (`measure_tikz`): placed boxes
+  set the height as they already set the width, so a tall diagram is
+  measured at the size it grew into.
+- **The tests read the output, not the internals** (`layout::probe`):
+  node boxes now come from their labels' real heights, frames are
+  parsed from their drawn rectangle and titles from their anchor,
+  and `assert_clear` allows containment but forbids a frame that
+  *cuts* a box — the exact stratum defect.
+
 ### 3.2 `plot.rs` — data → pgfplots
 
 Two emitters, no plotting library: `barchart` (grouped bars with
