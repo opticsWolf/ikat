@@ -715,13 +715,16 @@ pub fn suggest_layout(
                 let cur_span = tattrs.span.map(|s| span_str(&s).to_string()).unwrap_or_else(|| "default".to_string());
                 let cur_pos = tattrs.pos.map(|s| pos_str(&s).to_string()).unwrap_or_else(|| "default".to_string());
                 let (mut span, mut pos, width, mut reason) = suggest_for(p, "table", w1, h1, &cur_span, &cur_pos, false, 0.0);
-                // Portrait-fit ladder via the shared decision: same
-                // inputs, same gate as the weaver, so the suggestion
-                // and the output agree before and after `--apply`.
-                // `stacked` reports whether estimate/SE stacking
-                // changed the worst token (the PLOS-original trick).
+                // The fit ladder via the shared decision: same inputs,
+                // same gate as the weaver, so the suggestion and the
+                // output agree before and after `--apply`. `stacked`
+                // reports whether estimate/SE stacking changed the
+                // worst token (the PLOS-original trick).
                 {
-                    use crate::table::{decide_table, is_sep, split_row, worst_stacked_cm, worst_token_cm, TableLevel};
+                    use crate::table::{
+                        decide_table, is_sep, split_row, worst_stacked_cm, worst_token_cm, TableFit,
+                        TableLevel,
+                    };
                     let data: Vec<Vec<String>> = rows
                         .iter()
                         .filter(|r| !is_sep(r))
@@ -731,91 +734,94 @@ pub fn suggest_layout(
                     let raw_worst = worst_token_cm(&data);
                     let cur_wide = span == "wide";
                     let on = cfg.tables.compact_tables;
-                    let (eff_wide, level, out, tall) = decide_table(
-                        p.column_cm,
-                        p.textwidth_cm,
-                        cur_wide,
-                        ncols,
-                        data.clone(),
-                        on,
-                        p.here_max_cm,
-                    );
-                    // Advisory twin with the knob forced on: names the
-                    // opt-in when the manuscript leaves it off.
-                    let (adv_wide, adv_level, adv_out, _) = decide_table(
-                        p.column_cm,
-                        p.textwidth_cm,
-                        cur_wide,
-                        ncols,
-                        data,
-                        true,
-                        p.here_max_cm,
-                    );
-                    let stacked = worst_stacked_cm(&out) < raw_worst;
-                    let share =
-                        (if eff_wide { p.textwidth_cm } else { p.column_cm }) / ncols as f64;
-                    let worst = worst_stacked_cm(&out);
-                    if eff_wide && !cur_wide {
-                        span = "wide".to_string();
+                    // Same geometry the weaver builds, from the same
+                    // policy, so a suggestion never names a span the
+                    // output will not take.
+                    let fit = TableFit {
+                        col_cm: p.column_cm,
+                        text_cm: p.textwidth_cm,
+                        textheight_cm: p.textheight_cm,
+                        columns: cfg.document.columns,
+                        arraystretch: cfg.tables.arraystretch,
+                        landscape: cfg.tables.landscape,
+                        span_steps: cfg.tables.span_steps,
+                    };
+                    let page = (p.textheight_cm - 1.0).max(1.0);
+                    let plan = decide_table(&fit, cur_wide, ncols, data.clone(), on, p.here_max_cm, page);
+                    // Advisory twin with the ladder forced on: names
+                    // the opt-in when the manuscript leaves it off.
+                    let adv = decide_table(&fit, cur_wide, ncols, data, true, p.here_max_cm, page);
+                    let stacked = worst_stacked_cm(&plan.data) < raw_worst;
+                    let worst = worst_stacked_cm(&plan.data);
+                    let share = plan.shape.span_cm(&fit) / ncols as f64;
+                    let stack_note = if stacked { ", stacked estimate/SE cells" } else { "" };
+                    if plan.shape.landscape {
+                        // A table no upright span holds: a real
+                        // landscape page, never a rotated float.
+                        span = if cfg.document.columns > 1 { "wide" } else { "column" }.to_string();
+                        pos = "page".to_string();
                         reason.push_str(&format!(
-                            "; column cannot hold it (worst token {raw_worst:.2}cm vs {:.2}cm column share): promoted to wide",
-                            p.column_cm / ncols as f64
+                            "; no upright span holds it (worst token {worst:.2}cm vs {:.2}cm column share{stack_note}): weaver sets it {} on a landscape page ({:.1}cm wide)",
+                            p.column_cm / ncols as f64,
+                            plan.level().size_tex(),
+                            p.textheight_cm
                         ));
-                        // `force`/`here` are illegal on `table*`: the
-                        // in-flow pin becomes a page top (or a tail
-                        // page below).
+                    } else if plan.span_cols() > 1 {
+                        span = "wide".to_string();
                         if pos == "force" || pos == "here" {
                             pos = "top".to_string();
                             reason.push_str("; in-flow pin illegal on wide floats: floats top");
                         }
+                        reason.push_str(&format!(
+                            "; the column cannot hold it (worst token {worst:.2}cm vs {:.2}cm column share{stack_note}): weaver spans {} of {} text columns at {}",
+                            p.column_cm / ncols as f64,
+                            plan.span_cols(),
+                            cfg.document.columns.max(1),
+                            plan.level().size_tex()
+                        ));
+                    } else {
+                        match plan.level() {
+                            TableLevel::Fit => {
+                                if stacked {
+                                    reason.push_str(&format!(
+                                        "; stacked estimate/SE cells (worst {raw_worst:.2}cm -> {worst:.2}cm): fits upright at full size"
+                                    ));
+                                }
+                            }
+                            TableLevel::Compact => reason.push_str(&format!(
+                                "; upright is tight (worst token {worst:.2}cm vs {share:.2}cm share{stack_note}): weaver sets footnotesize"
+                            )),
+                            TableLevel::Tiny => reason.push_str(&format!(
+                                "; upright is very tight (worst token {worst:.2}cm vs {share:.2}cm share{stack_note}): weaver sets scriptsize (PLOS-original density)"
+                            )),
+                        }
                     }
-                    // A height-promoted table cannot keep its pin
-                    // either (same fail-soft, same destination).
-                    if tall && (pos == "force" || pos == "here") {
-                        use crate::table::table_pin_height;
-                        let h = table_pin_height(&out, level);
+                    // A table the ladder had to promote cannot keep an
+                    // in-flow pin: `[H]` only holds a column float.
+                    if plan.tall && (pos == "force" || pos == "here") {
                         pos = "top".to_string();
                         reason.push_str(&format!(
-                            "; too tall to pin in-flow (est {h:.1}cm over the {bm:.1}cm budget): promoted wide, floats top",
-                            bm = p.here_max_cm
+                            "; too tall to pin in-flow ({:.1}cm budget): floats top",
+                            p.here_max_cm
                         ));
                     }
-                    let stack_note = if stacked { ", stacked estimate/SE cells" } else { "" };
-                    match level {
-                        TableLevel::Fit => {
-                            if stacked {
-                                reason.push_str(&format!(
-                                    "; stacked estimate/SE cells (worst {raw_worst:.2}cm -> {worst:.2}cm): fits portrait at full size"
-                                ));
+                    // Knob off but the ladder would fire: name the
+                    // opt-in (the engine measures it either way).
+                    if !on && (adv.level() != TableLevel::Fit || adv.span_cols() > 1 || adv.shape.landscape) {
+                        let adv_kind = if adv.shape.landscape {
+                            "take a landscape page".to_string()
+                        } else if adv.span_cols() > 1 {
+                            format!("span {} of {} text columns", adv.span_cols(), cfg.document.columns.max(1))
+                        } else {
+                            match adv.level() {
+                                TableLevel::Fit => "keep the span".to_string(),
+                                TableLevel::Compact | TableLevel::Tiny => {
+                                    format!("set {} upright", adv.level().size_tex())
+                                }
                             }
-                        }
-                        TableLevel::Compact => reason.push_str(&format!(
-                            "; portrait is tight (worst token {worst:.2}cm vs {share:.2}cm share{stack_note}): weaver compacts to footnotesize + 3pt padding"
-                        )),
-                        TableLevel::Tiny => reason.push_str(&format!(
-                            "; portrait is very tight (worst token {worst:.2}cm vs {share:.2}cm share{stack_note}): weaver sets scriptsize portrait + 2pt padding (PLOS-original density)"
-                        )),
-                        TableLevel::Rotate => {
-                            pos = "page".to_string();
-                            reason.push_str(&format!(
-                                "; portrait cannot hold it compacted (worst token {worst:.2}cm vs {share:.2}cm share{stack_note}): weaver rotates (sidewaystable)"
-                            ));
-                        }
-                    }
-                    // Knob off but the ladder would fire: name the opt-in.
-                    if !on && adv_level != TableLevel::Fit {
-                        let adv_share = (if adv_wide { p.textwidth_cm } else { p.column_cm })
-                            / ncols as f64;
-                        let adv_worst = worst_stacked_cm(&adv_out);
-                        let adv_stacked = adv_worst < raw_worst;
-                        let adv_kind = match adv_level {
-                            TableLevel::Compact => "compact to footnotesize",
-                            TableLevel::Tiny => "set in scriptsize portrait",
-                            _ => "rotate (sidewaystable)",
                         };
                         reason.push_str(&format!(
-                            "; portrait cannot hold it (worst token {adv_worst:.2}cm vs {adv_share:.2}cm share{}): set [tables] compact_tables = true to {adv_kind} automatically",
-                            if adv_stacked { ", stacked estimate/SE cells" } else { "" }
+                            "; set [tables] compact_tables = true to {adv_kind} automatically"
                         ));
                     }
                 }

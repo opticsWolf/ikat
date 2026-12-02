@@ -8,6 +8,13 @@ Markdown for suggestions with `action == "change"`. Plots ride the
 caller's hook (`plot_insert_before`), not md fences, so plot
 suggestions are report-only: put the suggested attrs into
 `plot_attrs` by hand.
+
+Table span/pos advice mirrors the weaver's fit order (column, wider
+multi-column spans, landscape page, split): the suggestion names the
+span and the placement, and `reason` says which rung fired. A
+landscape page is not an attribute — the weaver decides it from the
+measured geometry and reports it in `reason` (`pos` is `page`
+because that page belongs to the table).
 """
 
 from __future__ import annotations

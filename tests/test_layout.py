@@ -21,6 +21,14 @@ TINY_DIAGRAM = "```mermaid {span=column pos=top}\ngraph TD\na[x]-->b[y]\n```\n"
 TALL_DIAGRAM = "```mermaid\n" + "graph TD\n" + "".join(f"n{i}[x]-->n{i+1}[y]\n" for i in range(12)) + "```\n"
 SMALL_TABLE = "%% table {span=column pos=top}\n| A | B |\n|--|--|\n| 1 | 2 |\n"
 WIDE_TABLE = "| Token | Fills from | Required |\n|--|--|--|\n| `{{bibliography}}` | style plus staged `.bib` name and more text here | exactly once unless `bib_name` is empty |\n"
+# Discussing prose around a float (tail and late-declaration rules).
+BODY = "Aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv."
+# 13 columns of unbreakable numbers: no upright span holds them.
+LANDSCAPE_TABLE = "".join([
+    "| L | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 |\n",
+    "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+    "| v | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 | -0.12345678 |\n",
+])
 
 
 def _spec(*, diagrams=(), captions=(), plots=()):
@@ -173,3 +181,24 @@ def test_mcp_suggest_layout():
     r = mcp_server.suggest_layout(md, "", json.dumps(_spec(diagrams=[("d0", "Tiny.")])))
     assert r["suggestions"][0]["pos"] == "here"
     assert "here" in r["report"]
+
+
+# ── table fit ladder: upright, then landscape, then split ────────
+
+
+def test_wide_table_names_a_landscape_page_not_a_rotation():
+    # 13 columns whose cells no upright span holds: the advisor must
+    # say "landscape page" and point at a dedicated page, never at a
+    # rotated float (the engine emits pdflscape's `landscape`).
+    md = f"# T\n\n## 1. A\n\n{BODY}\n\n{LANDSCAPE_TABLE}\n\n{BODY}\n"
+    (s,) = suggest_layout(md, "", _spec(captions=["W."]))
+    assert s["pos"] == "page", s
+    assert "landscape page" in s["reason"], s["reason"]
+    assert "rotate" not in s["reason"], s["reason"]
+
+
+def test_narrow_table_keeps_the_column_and_says_so():
+    md = f"# T\n\n## 1. A\n\n{BODY}\n\n{SMALL_TABLE}\n\n{BODY}\n"
+    (s,) = suggest_layout(md, "", _spec(captions=["S."]))
+    assert (s["span"], s["pos"]) == ("column", "force"), s
+    assert "landscape" not in s["reason"], s["reason"]

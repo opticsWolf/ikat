@@ -194,7 +194,7 @@ python -m ikat.mcp_server
 | bar chart | `barchart_to_tikz` / `load_preset` | `ikat barchart` (JSON or `--preset`, `--legend`) | `barchart_to_tikz` (`preset_json=`) |
 | line plot | `lineplot_to_tikz` / `load_preset` | `ikat lineplot` (JSON or `--preset`, `--legend`) | `lineplot_to_tikz` (`preset_json=`) |
 | standalone | `compile_standalone` / `wrap_standalone` / `fence_to_tikz` | `ikat standalone` | `standalone_figure` (.tex only) |
-| auto-layout | `suggest_layout` / `apply_layout` / `layout_report` | `ikat layout [--apply]` | `suggest_layout` (advisory; plots report-only); weaver auto-adapts inline diagrams since 0.13.2 and table fit (size / `table*` / split) since 0.13.6, fixes report on stderr; showcase .tex byte-identical before/after |
+| auto-layout | `suggest_layout` / `apply_layout` / `layout_report` | `ikat layout [--apply]` | `suggest_layout` (advisory; plots report-only); weaver auto-adapts inline diagrams since 0.13.2 and table fit (column / multi-column span / landscape page / split) since 0.13.7, fixes report on stderr; the showcase's float shapes stay untouched |
 | check packages | `check_tex_env` | `ikat check` | `check_tex_packages` |
 | install packages | `ensure_tex_packages` | `ikat check --install` | `ensure_tex_packages` |
 | templates | `list_templates` / `template_path` / `template_preset` | `ikat templates` / `template` | `list_templates` / `get_template` |
@@ -346,13 +346,14 @@ minimal schemes (TinyTeX included) need at least:
 | base document | `amsmath amssymb tabularx graphicx hyperref lmodern textcomp` + your document class (`IEEEtran`, …) | always |
 | inline diagrams | `pgf` (`tikz`) + TikZ libraries `shapes.geometric arrows.meta positioning` | any woven `tikzpicture` |
 | data plots | `pgfplots` (compat 1.18) | any woven `axis` environment |
+| landscape tables | `pdflscape` | a table that fits no upright span (weaver places it on a landscape page) |
 
 Precompiled-PDF figures need nothing beyond the base set — one
 reason to prefer them for journal submissions.
 
 ```bash
 tlmgr install amsmath amssymb tabularx graphicx hyperref lmodern \
-  textcomp pgf pgfplots IEEEtran
+  textcomp pgf pgfplots pdflscape IEEEtran
 ```
 
 Ask ikat what a given body needs instead of guessing:
