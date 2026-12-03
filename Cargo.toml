@@ -29,6 +29,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
 schemars = "1.2"
+# Optional Rust MCP server (stage R5 follow-up): the same registry tools,
+# served over stdio. Off by default — the Python FastMCP transport is the
+# shipped surface; this is the no-Python path.
+rmcp = { version = "3.11", optional = true, default-features = false, features = ["server", "transport-io"] }
+tokio = { version = "1", optional = true, features = ["rt-multi-thread"] }
 
 [dev-dependencies]
 
@@ -44,6 +49,9 @@ python = ["dep:pyo3", "pyo3/extension-module"]
 # libraries exist (Windows/macOS defaults). Elsewhere the binary
 # cascade covers tectonic (TECTONIC_EXE or PATH).
 tectonic = ["dep:tectonic"]
+# The optional Rust MCP server (`src/mcp.rs`): the registry tools served
+# over stdio by `rmcp`, no Python or MCP SDK involved.
+mcp = ["dep:rmcp", "dep:tokio"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tectonic = { version = "0.17.0", optional = true }

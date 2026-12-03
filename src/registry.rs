@@ -980,6 +980,32 @@ pub fn call_tool(name: &str, args_json: &str) -> Result<String, ToolError> {
     (tool.call)(&validated)
 }
 
+/// The tool list as `rmcp` models, for the optional Rust MCP server
+/// (`mcp` feature): same specs, descriptions, schemas and annotation
+/// hints as the Python FastMCP surface renders.
+#[cfg(feature = "mcp")]
+pub fn mcp_tools() -> Vec<rmcp::model::Tool> {
+    TOOLS
+        .iter()
+        .map(|tool| {
+            let schema = tool_schema(tool);
+            let input = match schema {
+                Value::Object(map) => map,
+                _ => unreachable!("tool schemas are objects"),
+            };
+            let mut served = rmcp::model::Tool::new(tool.name, tool.description, input);
+            served.annotations = Some(rmcp::model::ToolAnnotations::from_raw(
+                None,
+                Some(tool.readonly),
+                Some(tool.destructive),
+                Some(tool.idempotent),
+                Some(tool.openworld),
+            ));
+            served
+        })
+        .collect()
+}
+
 /// The "exactly one mermaid/chart fence" rule: one implementation for
 /// the `standalone_figure` tool and the CLI's `ikat standalone`.
 pub fn single_fence(md: &str) -> Result<(String, String), String> {

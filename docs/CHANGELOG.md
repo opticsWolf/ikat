@@ -69,6 +69,17 @@ the merge.
   `tests/test_mcp_stdio.py` that starts `python -m ikat.mcp_server` over
   stdio and lists/calls the real tools. `generate.py --check` 11/11 `ok`,
   no fixture regenerated.
+- **Optional Rust MCP server (`mcp` feature, the plan's follow-up)**:
+  `src/mcp.rs` serves the same registry over stdio with `rmcp` — tool
+  list and input schemas from `registry::mcp_tools()`, the instructions
+  from `registry::INSTRUCTIONS`, tool failures as `isError` results, and
+  `serve_stdio()` as the entry point (an ordinary `fn`, it builds its own
+  runtime). `examples/mcp_stdio.rs` runs it; no CLI subcommand is wired
+  to it (stage R4 owns the command tree). New optional dependencies:
+  `rmcp` + `tokio`. `cargo test --features mcp` 375 passed / 1 ignored,
+  and a real stdio session lists the 14 tools with the same schemas,
+  enums and annotations and calls `version`, `get_template` and
+  `lineplot_to_tikz` successfully.
 
 ## v0.17.0 — R3: host I/O
 

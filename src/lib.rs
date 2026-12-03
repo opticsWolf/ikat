@@ -29,6 +29,10 @@ mod plot;
 mod layout;
 mod preset;
 mod registry;
+/// The optional Rust MCP server (`mcp` feature): the registry over
+/// stdio, no Python or MCP SDK. `serve_stdio` is the entry point.
+#[cfg(feature = "mcp")]
+pub mod mcp;
 mod sequence;
 mod standalone;
 mod skills;
