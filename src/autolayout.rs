@@ -935,7 +935,7 @@ pub fn suggest_layout(
             (0.0, 0.0)
         };
         let cur = spec.plot_attrs.get(key).map(|s| s.as_str()).unwrap_or("");
-        let (cur_span, cur_pos, cur_width) = parse_loose_attrs(cur);
+        let (cur_span, cur_pos, cur_width) = crate::pipeline::parse_loose_attrs(cur);
         let (span, pos, width, reason) = if is_preset {
             suggest_for(p, "plot", w1, h1, &cur_span, &cur_pos, false, 0.0)
         } else {
@@ -970,26 +970,6 @@ pub fn suggest_layout(
     }
     crate::notes::clear();
     Ok(out)
-}
-
-/// Parse a loose `{k=v}` attr fragment (plot attrs from the caller):
-/// unknown keys ignored, missing keys become `"default"`/`None`.
-fn parse_loose_attrs(cur: &str) -> (String, String, Option<f64>) {
-    let mut span = "default".to_string();
-    let mut pos = "default".to_string();
-    let mut width: Option<f64> = None;
-    for tok in cur.split_whitespace() {
-        let t = tok.trim_matches(|c| c == ',' || c == '{' || c == '}');
-        if let Some((k, v)) = t.split_once('=') {
-            match k {
-                "span" => span = v.to_string(),
-                "pos" => pos = v.to_string(),
-                "width" => width = v.parse::<f64>().ok(),
-                _ => {}
-            }
-        }
-    }
-    (span, pos, width)
 }
 
 /// Spread-the-fences note: the third and later `wide` floats since

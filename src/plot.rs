@@ -75,7 +75,7 @@ fn esc_tick(s: &str) -> String {
 /// Narrowest plot the emitter accepts. Below this the labels crowd
 /// the box into mush: an author decision, but still an error — a
 /// silent clamp would ship an unreadable figure.
-const MIN_W: f64 = 0.2;
+pub(crate) const MIN_W: f64 = 0.2;
 
 /// Width of one plot as a fraction of the surrounding `\linewidth`.
 /// `1.0` (`fill`, the default) means "as wide as the space you are
@@ -280,6 +280,19 @@ const AUTO_ORDER: [LegendPos; 4] = [
 ];
 
 impl LegendPos {
+    /// The keyword set, in message order: this is the one copy of the
+    /// vocabulary the parser, the CLI `--legend` choices and the agent
+    /// registry's JSON schemas all read (stage R5).
+    pub const KEYWORDS: [&'static str; 7] = [
+        "auto",
+        "below",
+        "top-left",
+        "top-right",
+        "bottom-left",
+        "bottom-right",
+        "outside-right",
+    ];
+
     pub fn parse(s: &str) -> Result<Self, crate::error::Error> {
         match s {
             "auto" => Ok(Self::Auto),
@@ -290,9 +303,7 @@ impl LegendPos {
             "bottom-right" => Ok(Self::BottomRight),
             "outside-right" => Ok(Self::OutsideRight),
             _ => Err(crate::error::Error::data(
-                format!(
-                    "legend must be auto|below|top-left|top-right|bottom-left|bottom-right|outside-right, got {s:?}"
-                ),
+                format!("legend must be {}, got {s:?}", Self::KEYWORDS.join("|")),
                 s.to_string(),
             ).with_col(Some(1))),
         }
@@ -862,6 +873,29 @@ pub fn barchart(
     }
     out.push_str("\\end{axis}\n\\end{tikzpicture}\n");
     Ok(out)
+}
+
+/// One `(name, ys, errs)` tuple per series: the three caller lists are
+/// parallel by contract, so the length check lives here once (the PyO3
+/// entry point and the agent registry's `lineplot_to_tikz` tool share
+/// it, and so the error text).
+pub fn lineplot_series<'a>(
+    names: &'a [String],
+    yss: Vec<Vec<f64>>,
+    errs: Vec<Vec<f64>>,
+) -> Result<Vec<(&'a str, Vec<f64>, Vec<f64>)>, crate::error::Error> {
+    if names.len() != yss.len() || names.len() != errs.len() {
+        return Err(crate::error::Error::data(
+            "lineplot: names/yss/errs length mismatch",
+            format!("names={} yss={} errs={}", names.len(), yss.len(), errs.len()),
+        ));
+    }
+    Ok(names
+        .iter()
+        .zip(yss)
+        .zip(errs)
+        .map(|((n, y), e)| (n.as_str(), y, e))
+        .collect())
 }
 
 /// Line plot with symmetric vertical error bars (chain-depth figure).

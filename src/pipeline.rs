@@ -247,6 +247,19 @@ fn fragment_candidates(attr: &str) -> Vec<Candidate<'_>> {
     out
 }
 
+/// One attribute name → its key. The single list of names every
+/// reader shares: the strict document/fragment parsers below, and
+/// `parse_loose_attrs` for caller-owned plot attrs.
+fn candidate_key(name: &str) -> CandidateKey {
+    match name {
+        "span" => CandidateKey::Span,
+        "pos" => CandidateKey::Pos,
+        "width" => CandidateKey::Width,
+        "captionpos" => CandidateKey::CaptionPos,
+        _ => CandidateKey::Unknown,
+    }
+}
+
 /// Document lexer: whitespace tokens in source order.
 fn document_candidates(attr: &str) -> Vec<Candidate<'_>> {
     let mut out = Vec::new();
@@ -260,13 +273,7 @@ fn document_candidates(attr: &str) -> Vec<Candidate<'_>> {
         }
         match tok.split_once('=') {
             Some((k, v)) => {
-                let key = match k {
-                    "span" => CandidateKey::Span,
-                    "pos" => CandidateKey::Pos,
-                    "width" => CandidateKey::Width,
-                    "captionpos" => CandidateKey::CaptionPos,
-                    _ => CandidateKey::Unknown,
-                };
+                let key = candidate_key(k);
                 out.push(Candidate { key, text: k, value: v, col });
             }
             None => out.push(Candidate {
@@ -278,6 +285,34 @@ fn document_candidates(attr: &str) -> Vec<Candidate<'_>> {
         }
     }
     out
+}
+
+/// Loose reader for caller-owned plot attrs (`BuildSpec.plot_attrs`):
+/// `span`/`pos`/`width` from a `{k=v …}` fragment, unknown keys
+/// ignored, missing keys left at `"default"`/`None`.
+///
+/// This shares the attribute-name table with the strict parsers (one
+/// vocabulary) but not their verdicts: these strings are data the
+/// caller passes through to the plot emitter, so a key the weaver does
+/// not own (`legend=…`) or a width the emitter validates later must
+/// not turn into an auto-layout error. Folding the strict rules in
+/// here would change `suggest` output for such attrs.
+pub fn parse_loose_attrs(attr: &str) -> (String, String, Option<f64>) {
+    let mut span = "default".to_string();
+    let mut pos = "default".to_string();
+    let mut width: Option<f64> = None;
+    for tok in attr.split_whitespace() {
+        let cleaned = tok.trim_matches(|c| c == ',' || c == '{' || c == '}');
+        if let Some((k, v)) = cleaned.split_once('=') {
+            match candidate_key(k) {
+                CandidateKey::Span => span = v.to_string(),
+                CandidateKey::Pos => pos = v.to_string(),
+                CandidateKey::Width => width = v.parse::<f64>().ok(),
+                _ => {}
+            }
+        }
+    }
+    (span, pos, width)
 }
 
 /// Parse a `{k=v ...}` attribute string (braces already stripped).

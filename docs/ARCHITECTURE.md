@@ -574,24 +574,24 @@ CLI, MCP, and headsproof alike.
   Python still owns — the UTF-8 stdio fix, `build_parser()` (the
   argparse *view* of `_core.cli_spec()`, generated from the clap tree
   for the R0 help fixture and the skill drift tests), and `ikat help`,
-  whose registry JSON is `registry.py` until stage R5 wires
-  `cli::tool_definitions_json()`.
-- `registry.py`: `TOOL_REGISTRY` — the 14 agent tools as data
-  (name, description, callable, parameter specs with
-  descriptions/enums/defaults, return type, annotation flags).
-  `execute_tool(name, arguments)` dispatches the whole surface
-  without MCP; `llm_tool_definitions()` renders OpenAI-style
-  function-calling definitions. One source of truth; the MCP
-  server is generated from it and the drift tests pin the
-  skills to it.
-- `mcp_server.py`: thin FastMCP renderer over `TOOL_REGISTRY`:
-  schemas (per-parameter descriptions, `legend` enum),
-  docstrings, return types, and annotations are generated per
-  spec; the four bundled skill packs serve as `skill://…`
-  resources. The surface tests pin the tool list, the schema
-  fidelity, the annotations, and every
-  command/tool/API name the skills teach — the skill files
-  cannot rot.
+  whose registry JSON comes from `src/registry.rs` (the native
+  binary's `ikat help --json` calls the same `cli::tool_definitions_json()`).
+- `registry.py`: the view of `TOOL_REGISTRY` — the 14 agent tools as
+  data. The table itself is Rust since stage R5 (`src/registry.rs`:
+  specs as serde data, `schemars` argument schemas from typed structs,
+  `serde_json` validation, dispatch into the library);
+  `execute_tool(name, arguments)` is `_core.call_tool` and
+  `llm_tool_definitions()` is the Rust rendering. One source of truth;
+  the MCP server renders from it and the drift tests pin the skills to
+  it.
+- `mcp_server.py`: ~100 lines of FastMCP transport glue over
+  `_core.registry_json()`: signatures, docstrings, return types and
+  annotations are rebuilt per spec, and every call routes through
+  `_core.call_tool`; the four bundled skill packs serve as `skill://…`
+  resources. The surface tests pin the tool list, the schema fidelity,
+  the annotations, and every command/tool/API name the skills teach —
+  the skill files cannot rot. `tests/test_mcp_stdio.py` drives the
+  server over a real stdio session.
 
 ## 5. Spanning model
 

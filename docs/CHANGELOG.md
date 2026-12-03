@@ -7,6 +7,83 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
+## v0.19.0 — R5: MCP schema pipeline
+
+Stage R5 of the Rust port (`docs/PORT-TO-RUST.md`, decision 1): the
+agent-tool registry is Rust data and the Python layer is the transport.
+No output changes — `generate.py --check` is 11/11 `ok` with
+`registry_llm_tool_definitions.txt` byte-identical, and every Python name
+survives as a delegation.
+
+- **`ikat help --json` is native** (merge with R4): `cli::tool_definitions_json()`
+  returns `registry::llm_tool_definitions_json()`, so the standalone
+  binary prints the registry (exit 0, no Python) instead of exiting 2.
+  `cli.py`'s `help --json` prints `_core.llm_tool_definitions()`, the
+  same bytes; only the argparse-worded text help stays in the shim.
+- **`src/registry.rs`** (new): the fourteen tool specs as serde data —
+  name, description, argument table, result kind, MCP annotation flags —
+  one typed argument struct per tool (`#[derive(Deserialize, JsonSchema)]`)
+  whose `schemars` object schema is the tool's input schema. `required`
+  is rewritten from the argument table (the structs carry materialised
+  defaults), and the legend vocabulary is injected from
+  `plot::LegendPos::KEYWORDS`, so the schema cannot restate either.
+  New dependency: `schemars` (`derive`).
+- **Validation in Rust**: unknown keys, missing required arguments,
+  types, closed vocabularies, the plot-width rule (`fill`/`""` or
+  `plot::MIN_W..=1.0`), and the "exactly one mermaid/chart fence" rule
+  (`registry::single_fence`, which `ikat standalone` can share) all fail
+  with messages naming the tool and the argument. `serde_json` then
+  deserialises the filled map, so the validator and the dispatcher are
+  one declaration.
+- **Dispatch in Rust**: the tools run the library directly —
+  `document::build_document`, `mermaid`, `plot`/`preset`,
+  `autolayout::suggest_layout_json`/`layout_report`,
+  `standalone::{fence_to_tikz, wrap_standalone}`, `compile::{check,
+  ensure}`, `templates::*`. Result JSON is serialised from typed structs,
+  so every key order the Python dicts had survives.
+- **`_core.registry_json()` / `_core.llm_tool_definitions()` /
+  `_core.call_tool(name, args_json)`**: the three surfaces. The LLM
+  definitions are rendered with Python's `json.dumps(..., indent=1)`
+  spelling (one-space indent, `\uXXXX` for non-ASCII), which is what
+  stage R4's `ikat help --json` prints — `llm_tool_definitions_json()` in
+  `registry.rs` is that string.
+- **`registry.py` 444 → 261 lines**: `TOOL_REGISTRY`, `ToolParam`,
+  `ToolSpec`, `execute_tool`, `llm_tool_definitions`, `LEGEND_KEYWORDS`
+  and the per-tool callables are views/delegations over `_core`. The
+  Python copies of `plot_width`, `LEGEND_KEYWORDS` and the fence rule are
+  gone, and the `SyntaxWarning` from `\l` in a registry docstring went
+  with them.
+- **`mcp_server.py` 187 → 105 lines**: FastMCP transport glue. Tool
+  names, descriptions, argument names, annotations, the server
+  instructions (`registry::INSTRUCTIONS`, one copy) and the four
+  `skill://…` resources are unchanged; each tool's signature is rebuilt
+  from the Rust parameter specs and every call routes through
+  `_core.call_tool`.
+- **Duplication ledger rows folded**: `plot::lineplot_series` now owns
+  the names/yss/errs length check (the PyO3 entry point and the tool
+  share it), and `autolayout`'s loose plot-attr reader moved into
+  `pipeline::parse_loose_attrs`, which shares the attribute-name lexer
+  with the strict parsers but keeps its lenient verdicts (caller-owned
+  attrs must not turn into auto-layout errors).
+- **Tests**: `cargo test` 373 passed / 1 ignored without the `python`
+  feature and with it, plus 4 integration tests (18 new registry tests:
+  a frozen argument snapshot per tool, validation errors, `call_tool`
+  round trips, the registry JSON contract, the `indent=1` rendering);
+  `pytest` 178 passed / 0 skipped, including a new
+  `tests/test_mcp_stdio.py` that starts `python -m ikat.mcp_server` over
+  stdio and lists/calls the real tools. `generate.py --check` 11/11 `ok`,
+  no fixture regenerated.
+- **Optional Rust MCP server (`mcp` feature, the plan's follow-up)**:
+  `src/mcp.rs` serves the same registry over stdio with `rmcp` — tool
+  list and input schemas from `registry::mcp_tools()`, the instructions
+  from `registry::INSTRUCTIONS`, tool failures as `isError` results, and
+  `serve_stdio()` as the entry point (an ordinary `fn`, it builds its own
+  runtime). `examples/mcp_stdio.rs` runs it; no CLI subcommand is wired
+  to it (stage R4 owns the command tree). New optional dependencies:
+  `rmcp` + `tokio`. `cargo test --features mcp` 375 passed / 1 ignored,
+  and a real stdio session lists the 14 tools with the same schemas,
+  enums and annotations and calls `version`, `get_template` and
+  `lineplot_to_tikz` successfully.
 ## v0.18.0 — R4: native CLI binary
 
 Stage R4 of the Rust port (`docs/PORT-TO-RUST.md` §7, decision 2): the

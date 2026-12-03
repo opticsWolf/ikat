@@ -175,11 +175,17 @@ fn version_and_templates_need_no_interpreter() {
 }
 
 #[test]
-fn the_registry_json_is_unwired_until_r5() {
-    // The native binary has no Python registry to ask: it says so and
-    // exits 2 rather than printing an empty tool set. `cli.py` keeps
-    // today's behaviour for `pip install` users until R5 merges.
+fn help_json_dumps_the_registry_without_python() {
+    // `src/registry.rs` answers; the R0 fixture pins the same
+    // definitions (stored at its own indent, so compare as JSON).
     let output = ikat(&["help", "--json"]);
-    assert_eq!(output.status.code(), Some(2));
-    assert!(stderr_of(&output).contains("stage R5"), "{}", stderr_of(&output));
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
+    let fixture = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/port/registry_llm_tool_definitions.txt"
+    ))
+    .unwrap();
+    let got: serde_json::Value = serde_json::from_str(&stdout_of(&output)).unwrap();
+    let want: serde_json::Value = serde_json::from_str(&fixture).unwrap();
+    assert_eq!(got, want);
 }

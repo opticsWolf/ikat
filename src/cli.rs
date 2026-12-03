@@ -1380,32 +1380,17 @@ fn cmd_skills(command: SkillsCmd, io: &mut dyn CliIo) -> i32 {
 // ────────────────────────────────────────────────────────────────
 
 /// The agent-tool registry (`llm_tool_definitions()`), i.e. the MCP
-/// tool surface as JSON.
-///
-/// Stage R5 moves the registry into `src/registry.rs`; this seam is
-/// where it lands. Until then it is `None` and the native binary says
-/// so rather than keeping a second copy of the schemas alive.
-pub fn tool_definitions_json() -> Option<String> {
-    // wired to registry.rs when R5 merges
-    None
+/// tool surface as JSON: `src/registry.rs`, byte-identical to what
+/// `ikat.registry.llm_tool_definitions()` dumps from Python.
+pub fn tool_definitions_json() -> String {
+    crate::registry::llm_tool_definitions_json()
 }
 
 fn cmd_help(args: HelpArgs, io: &mut dyn CliIo) -> i32 {
     if args.json {
-        match tool_definitions_json() {
-            Some(json) => {
-                io.out(&json);
-                io.out("\n");
-                return 0;
-            }
-            None => {
-                io.err(
-                    "ikat help: the agent-tool registry JSON lands in stage R5; \
-                     `ikat help CMD` prints the CLI help\n",
-                );
-                return 2;
-            }
-        }
+        io.out(&tool_definitions_json());
+        io.out("\n");
+        return 0;
     }
     let mut root = Cli::command();
     // Propagate the binary name into the subcommands, so a rendered
@@ -1978,13 +1963,12 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_json_is_the_r5_seam() {
-        // `None` until R5 moves `registry.py`; the native binary says
-        // so and exits 2 rather than printing an empty registry.
-        assert!(tool_definitions_json().is_none());
+    fn help_json_dumps_the_registry() {
         let (code, io) = run_args(&["help", "--json"]);
-        assert_eq!(code, 2);
-        assert!(io.err.contains("stage R5"), "{}", io.err);
+        assert_eq!(code, 0, "{}", io.err);
+        assert_eq!(io.out, format!("{}\n", tool_definitions_json()));
+        let defs: serde_json::Value = serde_json::from_str(&io.out).unwrap();
+        assert_eq!(defs.as_array().unwrap().len(), 14);
     }
 
     #[test]

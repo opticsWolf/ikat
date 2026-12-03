@@ -4,9 +4,9 @@ The argument tree, the 15 subcommand bodies and their output all live
 in `src/cli.rs` (stage R4 of `docs/PORT-TO-RUST.md`); `_core.cli_main`
 is the *same* `cli::run` the native `ikat` binary calls, so the wheel
 and the binary cannot drift. What is left here is the `pip install`
-console script's stdio fix, one `help` verb that is still Python's
-(`ikat.registry` moves in stage R5), and `build_parser()`, the argparse
-*view* of the Rust tree.
+console script's stdio fix, the text half of `ikat help` (argparse's
+wording, which the pip CLI has always printed), and `build_parser()`,
+the argparse *view* of the Rust tree.
 
 `build_parser()` declares nothing: it renders `_core.cli_spec()` — the
 same clap tree, dumped as data — into argparse objects, because two
@@ -108,16 +108,13 @@ def _apply_authors(spec, a) -> None:
 def _run_help(argv: list[str]) -> int:
     """`ikat help` / `ikat help CMD` / `ikat help --json`.
 
-    Still Python's: the JSON is `ikat.registry.llm_tool_definitions()`,
-    which stage R5 moves into `src/registry.rs` (`cli::tool_definitions_json`
-    is the seam waiting for it). The text help is this module's argparse
-    view, exactly what `ikat help` printed before the port.
+    The JSON is `src/registry.rs` (the same bytes the native binary
+    prints). The text help is this module's argparse view, exactly what
+    `ikat help` printed before the port; the native binary prints clap's.
     """
     args = build_parser().parse_args(["help", *argv])
     if args.json:
-        from ikat.registry import llm_tool_definitions
-
-        print(json.dumps(llm_tool_definitions(), indent=1))
+        print(_core.llm_tool_definitions())
         return 0
     parser = build_parser()
     subs = parser._subparsers._group_actions[0].choices
@@ -156,8 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run the CLI; the exit code is `cli::run`'s (0/1/2)."""
     _configure_utf8_stdio()
     args = list(sys.argv[1:] if argv is None else argv)
-    # `help` keeps today's Python behaviour (the registry dump) until
-    # stage R5 wires `src/registry.rs` into `cli::tool_definitions_json`.
+    # `help` text stays argparse-worded for pip users (the R0 fixture).
     if args and args[0] == "help":
         return _run_help(args[1:])
     return _core.cli_main(args)
