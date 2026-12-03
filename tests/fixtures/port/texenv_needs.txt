@@ -1,0 +1,41 @@
+=== texenv.needs(tex) — (probe file, tlmgr package) pairs
+--- article + pgfplots + tikz
+--- source
+\documentclass{article}
+\usepackage{pgfplots}
+\usepackage{tikz}
+--- needs
+('pgfplots.sty', 'pgfplots')
+('tikz.sty', 'pgf')
+('article.cls', 'latex')
+--- IEEEtran + float + [H] table
+--- source
+\documentclass[journal]{IEEEtran}
+\usepackage{float}
+\begin{tabular}{H}
+\end{tabular}
+--- needs
+('float.sty', 'float')
+('IEEEtran.cls', 'IEEEtran')
+--- placeins + FloatBarrier
+--- source
+\documentclass{article}
+\usepackage[section]{placeins}
+\FloatBarrier
+--- needs
+('placeins.sty', 'placeins')
+('article.cls', 'latex')
+--- options and comments are stripped
+--- source
+\documentclass[twocolumn,10pt]{article}
+%\usepackage{subcaption}
+\usepackage[margin=1in]{geometry}
+\begin{document}
+--- needs
+('geometry.sty', 'geometry')
+('article.cls', 'latex')
+--- no preamble at all
+--- source
+(empty)
+--- needs
+(none)

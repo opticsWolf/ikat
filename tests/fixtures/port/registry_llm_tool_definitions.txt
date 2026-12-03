@@ -1,0 +1,385 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "weave_document",
+      "description": "Weave Markdown + ikat.toml + spec JSON into LaTeX (no TeX needed).\n\nReturns title/body/tex/diagram+table counts.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "md_text": {
+            "type": "string",
+            "description": "Markdown manuscript (whole document; display math as $$\u2026$$ paragraphs)"
+          },
+          "toml_text": {
+            "type": "string",
+            "description": "ikat.toml source (class, columns, spans, floats); empty = defaults"
+          },
+          "spec_json": {
+            "type": "string",
+            "description": "BuildSpec JSON (same shape as CLI --spec): diagrams/plots/table captions/bib_style, plus authors/affiliations/author_affils (full author front matter; author_affils[i] = 0-based affiliation indices per author) and authors_max (opt-in: first N names + ', et al.', 0 = never); unknown keys ignored"
+          }
+        },
+        "required": [
+          "md_text",
+          "toml_text",
+          "spec_json"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "flowchart_to_tikz",
+      "description": "Mermaid flowchart block -> standalone tikzpicture (strict subset).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "src": {
+            "type": "string",
+            "description": "Mermaid block: graph TD/LR, sequenceDiagram, or stateDiagram-v2 (header dispatch); strict subset, errors name the statement"
+          }
+        },
+        "required": [
+          "src"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "barchart_to_tikz",
+      "description": "Grouped bar chart with min/max whiskers -> tikzpicture (pgfplots).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Chart title"
+          },
+          "ylabel": {
+            "type": "string",
+            "description": "Y-axis label"
+          },
+          "log_y": {
+            "type": "boolean",
+            "description": "Logarithmic y axis (whisker tops log-mapped for legend collision checks)"
+          },
+          "group_labels": {
+            "type": "array",
+            "description": "X-axis group labels"
+          },
+          "series_names": {
+            "type": "array",
+            "description": "One entry per series (legend entries)"
+          },
+          "values": {
+            "type": "array",
+            "description": "values[series][group] \u2014 measured data, never invented"
+          },
+          "mins": {
+            "type": "array",
+            "description": "Lower whiskers, same shape as values"
+          },
+          "maxs": {
+            "type": "array",
+            "description": "Upper whiskers, same shape as values"
+          },
+          "legend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "below",
+              "top-left",
+              "top-right",
+              "bottom-left",
+              "bottom-right",
+              "outside-right"
+            ],
+            "description": "Position keyword: auto (default: first collision-free corner at the legend's own size, TL,TR,BR,BL, else below) | below | four corners | outside-right",
+            "default": "auto"
+          },
+          "width": {
+            "type": "string",
+            "description": "Axis width: fill (default: width=\\linewidth, the axis box takes the width the labels leave) or a \\linewidth fraction 0.2..1.0, e.g. 0.8",
+            "default": "fill"
+          },
+          "preset_json": {
+            "type": "string",
+            "description": "Preset document (same schema as load_preset); when non-empty it is rendered and the explicit data args above are ignored",
+            "default": ""
+          }
+        },
+        "required": [
+          "title",
+          "ylabel",
+          "log_y",
+          "group_labels",
+          "series_names",
+          "values",
+          "mins",
+          "maxs"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "lineplot_to_tikz",
+      "description": "Line plot with symmetric error bars -> tikzpicture (pgfplots).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Chart title"
+          },
+          "xlabel": {
+            "type": "string",
+            "description": "X-axis label"
+          },
+          "ylabel": {
+            "type": "string",
+            "description": "Y-axis label"
+          },
+          "xs": {
+            "type": "array",
+            "description": "X coordinates, strictly increasing"
+          },
+          "names": {
+            "type": "array",
+            "description": "One entry per series (legend entries)"
+          },
+          "yss": {
+            "type": "array",
+            "description": "yss[series][point] \u2014 measured data, never invented"
+          },
+          "errs": {
+            "type": "array",
+            "description": "Symmetric error bars, same shape as yss"
+          },
+          "legend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "below",
+              "top-left",
+              "top-right",
+              "bottom-left",
+              "bottom-right",
+              "outside-right"
+            ],
+            "description": "Same keywords as barchart_to_tikz: auto | below | four corners | outside-right",
+            "default": "auto"
+          },
+          "width": {
+            "type": "string",
+            "description": "Same width rule as barchart_to_tikz: fill (default) or a \\linewidth fraction 0.2..1.0",
+            "default": "fill"
+          },
+          "preset_json": {
+            "type": "string",
+            "description": "Preset document (same schema as load_preset); when non-empty it is rendered and the explicit data args above are ignored",
+            "default": ""
+          }
+        },
+        "required": [
+          "title",
+          "xlabel",
+          "ylabel",
+          "xs",
+          "names",
+          "yss",
+          "errs"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "standalone_figure",
+      "description": "One mermaid/chart fence -> wrapped standalone `fig.tex` source.\n\nReturns {lang, tex, needs}; the CALLER compiles (workdir-bound\nbinaries stay out of MCP \u2014 same rule as `compile_pdf`; drive it\nfrom `ikat standalone` / `ikat build`). Exactly one fence is\naccepted; more is an error naming the count.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "md_text": {
+            "type": "string",
+            "description": "Markdown containing exactly one mermaid or chart fence"
+          }
+        },
+        "required": [
+          "md_text"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "suggest_layout",
+      "description": "Measure floats, suggest span/pos/width per fence (auto-layout).\n\nAdvisory only: returns {suggestions, report}; nothing is\nrewritten. Plots are report-only (the caller owns `plot_attrs`).\nErrors name manuscript lines, like the weaver.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "md_text": {
+            "type": "string",
+            "description": "Markdown manuscript whose fences to measure"
+          },
+          "toml_text": {
+            "type": "string",
+            "description": "ikat.toml source (column geometry + span defaults); empty = defaults",
+            "default": ""
+          },
+          "spec_json": {
+            "type": "string",
+            "description": "BuildSpec JSON; only plots/table metadata matter here",
+            "default": "{}"
+          }
+        },
+        "required": [
+          "md_text"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "check_tex_packages",
+      "description": "Which TeX packages a .tex source needs / misses (kpsewhich probe).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "tex_source": {
+            "type": "string",
+            "description": "LaTeX source to scan for \\usepackage/\\documentclass needs"
+          }
+        },
+        "required": [
+          "tex_source"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "ensure_tex_packages",
+      "description": "Probe and tlmgr-install missing TeX packages; report + fix-it hint.\n\nThe only tool here that mutates anything (the TeX environment;\ntlmgr downloads from CTAN mirrors).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "tex_source": {
+            "type": "string",
+            "description": "LaTeX source whose missing packages should be installed"
+          },
+          "install": {
+            "type": "boolean",
+            "description": "true (default) runs tlmgr install for every missing package, then re-probes; false only reports",
+            "default": true
+          }
+        },
+        "required": [
+          "tex_source"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "float_packages",
+      "description": "Extra packages for hand-written floats: `[H]` -> float, `\\FloatBarrier` -> placeins.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "tex_source": {
+            "type": "string",
+            "description": "LaTeX source to scan for [H]/\\FloatBarrier usage"
+          }
+        },
+        "required": [
+          "tex_source"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "list_templates",
+      "description": "Shipped heads (arxiv, acm-sigconf, ...) plus skeletons.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_template",
+      "description": "A shipped head + its bib_style/toml preset.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Head name as listed by list_templates, e.g. 'arxiv', 'ieee-conference'"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "list_skeletons",
+      "description": "Shipped whole-document skeletons (level 3, `{{body}}` contract).",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_skeleton",
+      "description": "A shipped whole-document skeleton's content (level 3).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Skeleton name as listed by list_skeletons, e.g. 'skeleton-plain'"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "version",
+      "description": "ikat version.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  }
+]

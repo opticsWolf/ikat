@@ -1,0 +1,25 @@
+=== with_file renderings (relative names, thrown-away cwd)
+--- md attribution: fence error with a statement echo
+ValueError: doc.md:7: mermaid fence #0: unsupported statement `loop x`
+loop x
+--- md attribution: caret under an indented attribute
+ValueError: caret.md:3: mermaid fence #0: unknown attribute "bogus" (span|pos|width|captionpos)
+           ^
+ span=wide bogus=1
+--- md attribution: dangling citation key
+ValueError: cite.md:3: dangling citation key `nope`
+     ^
+See [`nope`] here.
+--- head attribution: template error (titlesec) names the head file
+ValueError: head.tex:2: template loads titlesec under an IEEE class (incompatible sectioning): remove titlesec and use the built-in [typography] keep_with_next guards instead
+                            ^
+\usepackage[nobottomtitles]{titlesec}
+--- path=None keeps the Rust rendering verbatim (no line part)
+ValueError: preset legend: legend must be auto|below|top-left|top-right|bottom-left|bottom-right|outside-right, got "middle"
+middle
+--- data error: no line part, so `path: message`
+ValueError: doc.md: preset legend: legend must be auto|below|top-left|top-right|bottom-left|bottom-right|outside-right, got "middle"
+middle
+--- data error: head_path is ignored without a head message
+ValueError: doc.md: preset legend: legend must be auto|below|top-left|top-right|bottom-left|bottom-right|outside-right, got "middle"
+middle

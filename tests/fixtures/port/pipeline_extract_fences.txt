@@ -1,0 +1,68 @@
+=== extract_fences(synthetic)
+fence count: 4
+--- fence #0 lang=mermaid attr='span=column' body_lines=2
+graph TD
+a-->b
+
+--- fence #1 lang=chart attr='' body_lines=1
+{"kind": "bar"}
+
+--- fence #2 lang=python attr='' body_lines=1
+print(1)
+
+--- fence #3 lang=mermaid attr='' body_lines=2
+graph LR
+x-->y
+
+=== extract_fences(examples/ikat-paper/ikat-paper.md)
+fence count: 4
+--- fence #0 lang=mermaid attr='span=column pos=here' body_lines=8
+graph TD
+src[manuscript.md<br/>+ ikat.toml]-->core[weave: Rust core]
+spec[BuildSpec JSON]-->core
+core-->body[woven body]
+body-->doc[assemble:<br/>body + template]
+doc-->eng{engine?}
+eng-->|pdflatex|pdfa[PDF]
+eng-->|tectonic|pdfb[PDF]
+
+--- fence #1 lang=mermaid attr='span=column pos=here width=0.54' body_lines=15
+sequenceDiagram
+participant U as Caller
+participant P as Python
+participant R as Rust core
+participant T as TeX engine
+U->>P: weave(md, spec)
+P->>R: convert()
+R-->>P: body tex
+P->>T: compile_pdf
+T-->>U: PDF
+alt engine tectonic
+U->>P: tectonic
+else default engine
+U->>P: pdflatex
+end
+
+--- fence #2 lang=mermaid attr='span=column pos=page' body_lines=11
+stateDiagram-v2
+[*] --> Fences
+Fences --> Convert : strict subset
+Convert --> Wrap : template
+Wrap --> Validate : packages
+Validate --> Compile : engine
+Compile --> [*]
+state Weave {
+Convert --> Wrap
+Wrap --> Validate
+}
+
+--- fence #3 lang=mermaid attr='span=column pos=page' body_lines=9
+graph TD
+el[element<br/>kind + {attrs}]-->res[resolve span + pos]
+res-->col{span?}
+col-->|column|f1[figure / table]
+col-->|wide|f2[figure* / table*]
+f1-->p1[pos: top bottom<br/>both page here<br/>force barrier]
+f2-->p2[pos: top bottom<br/>both page barrier]
+p1-->pkg[packages as needed<br/>float placeins<br/>dblfloatfix]
+p2-->pkg

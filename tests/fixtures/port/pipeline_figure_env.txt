@@ -1,0 +1,172 @@
+=== figure_env matrix
+--- [tikz column top] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='top')
+ok: \begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure}
+--- [tikz wide top] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='wide', pos='top')
+ok: \begin{figure*}[t]
+\centering
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure*}
+--- [tikz wide page] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='wide', pos='page')
+ok: \begin{figure*}[p]
+\centering
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure*}
+--- [tikz column here] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='here')
+ok: \begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure}
+--- [tikz column force] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='force')
+ok: \begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure}
+--- [tikz column barrier (FloatBarrier prefix)] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='barrier')
+ok: \FloatBarrier
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure}
+--- [tikz column bottom] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='bottom')
+ok: \begin{figure}[b]
+\centering
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure}
+--- [tikz column both] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='both')
+ok: \begin{figure}[!tb]
+\centering
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure}
+--- [tikz unknown pos falls back to [t]] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='bogus')
+ok: \begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure}
+--- [tikz column width=0.54 (scale injected)] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='top', width='0.54')
+ok: \begin{figure}[t]
+\centering
+\begin{tikzpicture}[scale=0.54]
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure}
+--- [tikz column width=0.5 on a body that already has options] figure_env(body_tex=TIKZ_OPTS, caption='Cap.', label='fig-a', span='column', pos='top', width='0.5')
+ok: \begin{figure}[t]
+\centering
+\begin{tikzpicture}[scale=0.5,>=Stealth]
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure}
+--- [tikz column width=12pt (TeX length: no scale, no width option)] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='top', width='12pt')
+ok: \begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure}
+--- [tikz captionpos=top] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='top', captionpos='top')
+ok: \begin{figure}[t]
+\centering
+\caption{Cap.}
+\label{fig-a}
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\end{figure}
+--- [tikz captionpos=bottom width=0.8] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='top', width='0.8', captionpos='bottom')
+ok: \begin{figure}[t]
+\centering
+\begin{tikzpicture}[scale=0.8]
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure}
+--- [tikz with leading blank line (lstrip decides the branch)] figure_env(body_tex=TIKZ_PADDED, caption='Cap.', label='fig-a', span='column', pos='top')
+ok: \begin{figure}[t]
+\centering
+
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{Cap.}
+\label{fig-a}
+\end{figure}
+--- [graphic column fill] figure_env(body_tex=GRAPHIC, caption='Cap.', label='fig-b', span='column')
+ok: \begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/plot.pdf}
+\caption{Cap.}
+\label{fig-b}
+\end{figure}
+--- [graphic column width=0.5] figure_env(body_tex=GRAPHIC, caption='Cap.', label='fig-b', span='column', width='0.5')
+ok: \begin{figure}[t]
+\centering
+\includegraphics[width=0.5\columnwidth]{figs/plot.pdf}
+\caption{Cap.}
+\label{fig-b}
+\end{figure}
+--- [graphic wide width=12pt] figure_env(body_tex=GRAPHIC, caption='Cap.', label='fig-b', span='wide', width='12pt')
+ok: \begin{figure*}[t]
+\centering
+\includegraphics[width=12pt]{figs/plot.pdf}
+\caption{Cap.}
+\label{fig-b}
+\end{figure*}
+--- [caption with braces and a percent] figure_env(body_tex=TIKZ, caption='A {nested} 50% cap.', label='fig-a', span='column')
+ok: \begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\draw (0,0)--(1,1);
+\end{tikzpicture}
+\caption{A {nested} 50% cap.}
+\label{fig-a}
+\end{figure}
+--- [wide + here is illegal] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='wide', pos='here')
+ValueError: figure*: pos here is illegal on full-width floats
+--- [wide + force is illegal] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='wide', pos='force')
+ValueError: figure*: pos force is illegal on full-width floats

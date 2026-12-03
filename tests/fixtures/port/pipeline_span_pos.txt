@@ -1,0 +1,325 @@
+=== config_spans("") — sorted (Rust HashMap order is per-process)
+class=IEEEtran
+class_options=conference
+columns=2
+float_barrier_sections=false
+float_bottomfraction=0.3
+float_bottomnumber=1
+float_floatpagefraction=0.5
+float_pos_default=top
+float_textfraction=0.2
+float_topfraction=0.7
+float_topnumber=2
+margins=0.75in
+span_default=figure
+span_diagram=figure*
+span_picture=figure*
+span_plot=figure
+span_table=figure
+template_abstract_before_maketitle=false
+template_preamble_append=
+template_preamble_file=
+template_skeleton=
+typography_keep_with_next=true
+typography_min_lines=2
+width_default=\columnwidth
+width_diagram=\textwidth
+width_picture=\textwidth
+width_plot=\columnwidth
+width_table=\columnwidth
+
+=== config_spans(examples/ikat-paper/ikat.toml) — sorted
+class=IEEEtran
+class_options=conference
+columns=2
+float_barrier_sections=true
+float_bottomfraction=0.7
+float_bottomnumber=2
+float_floatpagefraction=0.5
+float_pos_default=top
+float_textfraction=0.1
+float_topfraction=0.9
+float_topnumber=3
+margins=0.75in
+span_default=figure
+span_diagram=figure*
+span_picture=figure*
+span_plot=figure
+span_table=figure
+template_abstract_before_maketitle=true
+template_preamble_append=
+template_preamble_file=
+template_skeleton=skel.tex
+typography_keep_with_next=true
+typography_min_lines=2
+width_default=\columnwidth
+width_diagram=\textwidth
+width_picture=\textwidth
+width_plot=\columnwidth
+width_table=\columnwidth
+
+=== resolve_span grid
+spans=empty kind=diagram local=None -> column
+spans=empty kind=diagram local='column' -> column
+spans=empty kind=diagram local='wide' -> wide
+spans=empty kind=diagram local='bogus' -> column
+spans=empty kind=plot local=None -> column
+spans=empty kind=plot local='column' -> column
+spans=empty kind=plot local='wide' -> wide
+spans=empty kind=plot local='bogus' -> column
+spans=empty kind=table local=None -> column
+spans=empty kind=table local='column' -> column
+spans=empty kind=table local='wide' -> wide
+spans=empty kind=table local='bogus' -> column
+spans=empty kind=picture local=None -> column
+spans=empty kind=picture local='column' -> column
+spans=empty kind=picture local='wide' -> wide
+spans=empty kind=picture local='bogus' -> column
+spans=empty kind=unknown local=None -> column
+spans=empty kind=unknown local='column' -> column
+spans=empty kind=unknown local='wide' -> wide
+spans=empty kind=unknown local='bogus' -> column
+spans=toml: empty kind=diagram local=None -> wide
+spans=toml: empty kind=diagram local='column' -> column
+spans=toml: empty kind=diagram local='wide' -> wide
+spans=toml: empty kind=diagram local='bogus' -> wide
+spans=toml: empty kind=plot local=None -> column
+spans=toml: empty kind=plot local='column' -> column
+spans=toml: empty kind=plot local='wide' -> wide
+spans=toml: empty kind=plot local='bogus' -> column
+spans=toml: empty kind=table local=None -> column
+spans=toml: empty kind=table local='column' -> column
+spans=toml: empty kind=table local='wide' -> wide
+spans=toml: empty kind=table local='bogus' -> column
+spans=toml: empty kind=picture local=None -> wide
+spans=toml: empty kind=picture local='column' -> column
+spans=toml: empty kind=picture local='wide' -> wide
+spans=toml: empty kind=picture local='bogus' -> wide
+spans=toml: empty kind=unknown local=None -> column
+spans=toml: empty kind=unknown local='column' -> column
+spans=toml: empty kind=unknown local='wide' -> wide
+spans=toml: empty kind=unknown local='bogus' -> column
+spans=toml: showcase kind=diagram local=None -> wide
+spans=toml: showcase kind=diagram local='column' -> column
+spans=toml: showcase kind=diagram local='wide' -> wide
+spans=toml: showcase kind=diagram local='bogus' -> wide
+spans=toml: showcase kind=plot local=None -> column
+spans=toml: showcase kind=plot local='column' -> column
+spans=toml: showcase kind=plot local='wide' -> wide
+spans=toml: showcase kind=plot local='bogus' -> column
+spans=toml: showcase kind=table local=None -> column
+spans=toml: showcase kind=table local='column' -> column
+spans=toml: showcase kind=table local='wide' -> wide
+spans=toml: showcase kind=table local='bogus' -> column
+spans=toml: showcase kind=picture local=None -> wide
+spans=toml: showcase kind=picture local='column' -> column
+spans=toml: showcase kind=picture local='wide' -> wide
+spans=toml: showcase kind=picture local='bogus' -> wide
+spans=toml: showcase kind=unknown local=None -> column
+spans=toml: showcase kind=unknown local='column' -> column
+spans=toml: showcase kind=unknown local='wide' -> wide
+spans=toml: showcase kind=unknown local='bogus' -> column
+spans=mixed kind=diagram local=None -> wide
+spans=mixed kind=diagram local='column' -> column
+spans=mixed kind=diagram local='wide' -> wide
+spans=mixed kind=diagram local='bogus' -> wide
+spans=mixed kind=plot local=None -> column
+spans=mixed kind=plot local='column' -> column
+spans=mixed kind=plot local='wide' -> wide
+spans=mixed kind=plot local='bogus' -> column
+spans=mixed kind=table local=None -> wide
+spans=mixed kind=table local='column' -> column
+spans=mixed kind=table local='wide' -> wide
+spans=mixed kind=table local='bogus' -> wide
+spans=mixed kind=picture local=None -> column
+spans=mixed kind=picture local='column' -> column
+spans=mixed kind=picture local='wide' -> wide
+spans=mixed kind=picture local='bogus' -> column
+spans=mixed kind=unknown local=None -> column
+spans=mixed kind=unknown local='column' -> column
+spans=mixed kind=unknown local='wide' -> wide
+spans=mixed kind=unknown local='bogus' -> column
+spans=only default kind=diagram local=None -> wide
+spans=only default kind=diagram local='column' -> column
+spans=only default kind=diagram local='wide' -> wide
+spans=only default kind=diagram local='bogus' -> wide
+spans=only default kind=plot local=None -> wide
+spans=only default kind=plot local='column' -> column
+spans=only default kind=plot local='wide' -> wide
+spans=only default kind=plot local='bogus' -> wide
+spans=only default kind=table local=None -> wide
+spans=only default kind=table local='column' -> column
+spans=only default kind=table local='wide' -> wide
+spans=only default kind=table local='bogus' -> wide
+spans=only default kind=picture local=None -> wide
+spans=only default kind=picture local='column' -> column
+spans=only default kind=picture local='wide' -> wide
+spans=only default kind=picture local='bogus' -> wide
+spans=only default kind=unknown local=None -> wide
+spans=only default kind=unknown local='column' -> column
+spans=only default kind=unknown local='wide' -> wide
+spans=only default kind=unknown local='bogus' -> wide
+
+=== resolve_pos grid
+floats=None kind=diagram local=None -> top
+floats=None kind=diagram local='top' -> top
+floats=None kind=diagram local='bottom' -> bottom
+floats=None kind=diagram local='both' -> both
+floats=None kind=diagram local='page' -> page
+floats=None kind=diagram local='here' -> here
+floats=None kind=diagram local='force' -> force
+floats=None kind=diagram local='barrier' -> barrier
+floats=None kind=diagram local='bogus' -> top
+floats=None kind=plot local=None -> top
+floats=None kind=plot local='top' -> top
+floats=None kind=plot local='bottom' -> bottom
+floats=None kind=plot local='both' -> both
+floats=None kind=plot local='page' -> page
+floats=None kind=plot local='here' -> here
+floats=None kind=plot local='force' -> force
+floats=None kind=plot local='barrier' -> barrier
+floats=None kind=plot local='bogus' -> top
+floats=None kind=table local=None -> top
+floats=None kind=table local='top' -> top
+floats=None kind=table local='bottom' -> bottom
+floats=None kind=table local='both' -> both
+floats=None kind=table local='page' -> page
+floats=None kind=table local='here' -> here
+floats=None kind=table local='force' -> force
+floats=None kind=table local='barrier' -> barrier
+floats=None kind=table local='bogus' -> top
+floats=empty kind=diagram local=None -> top
+floats=empty kind=diagram local='top' -> top
+floats=empty kind=diagram local='bottom' -> bottom
+floats=empty kind=diagram local='both' -> both
+floats=empty kind=diagram local='page' -> page
+floats=empty kind=diagram local='here' -> here
+floats=empty kind=diagram local='force' -> force
+floats=empty kind=diagram local='barrier' -> barrier
+floats=empty kind=diagram local='bogus' -> top
+floats=empty kind=plot local=None -> top
+floats=empty kind=plot local='top' -> top
+floats=empty kind=plot local='bottom' -> bottom
+floats=empty kind=plot local='both' -> both
+floats=empty kind=plot local='page' -> page
+floats=empty kind=plot local='here' -> here
+floats=empty kind=plot local='force' -> force
+floats=empty kind=plot local='barrier' -> barrier
+floats=empty kind=plot local='bogus' -> top
+floats=empty kind=table local=None -> top
+floats=empty kind=table local='top' -> top
+floats=empty kind=table local='bottom' -> bottom
+floats=empty kind=table local='both' -> both
+floats=empty kind=table local='page' -> page
+floats=empty kind=table local='here' -> here
+floats=empty kind=table local='force' -> force
+floats=empty kind=table local='barrier' -> barrier
+floats=empty kind=table local='bogus' -> top
+floats=top kind=diagram local=None -> top
+floats=top kind=diagram local='top' -> top
+floats=top kind=diagram local='bottom' -> bottom
+floats=top kind=diagram local='both' -> both
+floats=top kind=diagram local='page' -> page
+floats=top kind=diagram local='here' -> here
+floats=top kind=diagram local='force' -> force
+floats=top kind=diagram local='barrier' -> barrier
+floats=top kind=diagram local='bogus' -> top
+floats=top kind=plot local=None -> top
+floats=top kind=plot local='top' -> top
+floats=top kind=plot local='bottom' -> bottom
+floats=top kind=plot local='both' -> both
+floats=top kind=plot local='page' -> page
+floats=top kind=plot local='here' -> here
+floats=top kind=plot local='force' -> force
+floats=top kind=plot local='barrier' -> barrier
+floats=top kind=plot local='bogus' -> top
+floats=top kind=table local=None -> top
+floats=top kind=table local='top' -> top
+floats=top kind=table local='bottom' -> bottom
+floats=top kind=table local='both' -> both
+floats=top kind=table local='page' -> page
+floats=top kind=table local='here' -> here
+floats=top kind=table local='force' -> force
+floats=top kind=table local='barrier' -> barrier
+floats=top kind=table local='bogus' -> top
+floats=bottom kind=diagram local=None -> bottom
+floats=bottom kind=diagram local='top' -> top
+floats=bottom kind=diagram local='bottom' -> bottom
+floats=bottom kind=diagram local='both' -> both
+floats=bottom kind=diagram local='page' -> page
+floats=bottom kind=diagram local='here' -> here
+floats=bottom kind=diagram local='force' -> force
+floats=bottom kind=diagram local='barrier' -> barrier
+floats=bottom kind=diagram local='bogus' -> bottom
+floats=bottom kind=plot local=None -> bottom
+floats=bottom kind=plot local='top' -> top
+floats=bottom kind=plot local='bottom' -> bottom
+floats=bottom kind=plot local='both' -> both
+floats=bottom kind=plot local='page' -> page
+floats=bottom kind=plot local='here' -> here
+floats=bottom kind=plot local='force' -> force
+floats=bottom kind=plot local='barrier' -> barrier
+floats=bottom kind=plot local='bogus' -> bottom
+floats=bottom kind=table local=None -> bottom
+floats=bottom kind=table local='top' -> top
+floats=bottom kind=table local='bottom' -> bottom
+floats=bottom kind=table local='both' -> both
+floats=bottom kind=table local='page' -> page
+floats=bottom kind=table local='here' -> here
+floats=bottom kind=table local='force' -> force
+floats=bottom kind=table local='barrier' -> barrier
+floats=bottom kind=table local='bogus' -> bottom
+floats=page kind=diagram local=None -> page
+floats=page kind=diagram local='top' -> top
+floats=page kind=diagram local='bottom' -> bottom
+floats=page kind=diagram local='both' -> both
+floats=page kind=diagram local='page' -> page
+floats=page kind=diagram local='here' -> here
+floats=page kind=diagram local='force' -> force
+floats=page kind=diagram local='barrier' -> barrier
+floats=page kind=diagram local='bogus' -> page
+floats=page kind=plot local=None -> page
+floats=page kind=plot local='top' -> top
+floats=page kind=plot local='bottom' -> bottom
+floats=page kind=plot local='both' -> both
+floats=page kind=plot local='page' -> page
+floats=page kind=plot local='here' -> here
+floats=page kind=plot local='force' -> force
+floats=page kind=plot local='barrier' -> barrier
+floats=page kind=plot local='bogus' -> page
+floats=page kind=table local=None -> page
+floats=page kind=table local='top' -> top
+floats=page kind=table local='bottom' -> bottom
+floats=page kind=table local='both' -> both
+floats=page kind=table local='page' -> page
+floats=page kind=table local='here' -> here
+floats=page kind=table local='force' -> force
+floats=page kind=table local='barrier' -> barrier
+floats=page kind=table local='bogus' -> page
+floats=bogus kind=diagram local=None -> middle
+floats=bogus kind=diagram local='top' -> top
+floats=bogus kind=diagram local='bottom' -> bottom
+floats=bogus kind=diagram local='both' -> both
+floats=bogus kind=diagram local='page' -> page
+floats=bogus kind=diagram local='here' -> here
+floats=bogus kind=diagram local='force' -> force
+floats=bogus kind=diagram local='barrier' -> barrier
+floats=bogus kind=diagram local='bogus' -> middle
+floats=bogus kind=plot local=None -> middle
+floats=bogus kind=plot local='top' -> top
+floats=bogus kind=plot local='bottom' -> bottom
+floats=bogus kind=plot local='both' -> both
+floats=bogus kind=plot local='page' -> page
+floats=bogus kind=plot local='here' -> here
+floats=bogus kind=plot local='force' -> force
+floats=bogus kind=plot local='barrier' -> barrier
+floats=bogus kind=plot local='bogus' -> middle
+floats=bogus kind=table local=None -> middle
+floats=bogus kind=table local='top' -> top
+floats=bogus kind=table local='bottom' -> bottom
+floats=bogus kind=table local='both' -> both
+floats=bogus kind=table local='page' -> page
+floats=bogus kind=table local='here' -> here
+floats=bogus kind=table local='force' -> force
+floats=bogus kind=table local='barrier' -> barrier
+floats=bogus kind=table local='bogus' -> middle

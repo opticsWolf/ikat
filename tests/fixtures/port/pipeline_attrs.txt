@@ -1,0 +1,77 @@
+=== weave_fragment attrs (toml: empty; [spans] diagram = "wide")
+--- ```mermaid
+kind=diagram span=wide pos=top width=None captionpos=None
+--- ```mermaid {span=column}
+kind=diagram span=column pos=top width=None captionpos=None
+--- ```mermaid {span=wide}
+kind=diagram span=wide pos=top width=None captionpos=None
+--- ```mermaid {pos=top}
+kind=diagram span=wide pos=top width=None captionpos=None
+--- ```mermaid {pos=bottom}
+kind=diagram span=wide pos=bottom width=None captionpos=None
+--- ```mermaid {pos=both}
+kind=diagram span=wide pos=both width=None captionpos=None
+--- ```mermaid {pos=page}
+kind=diagram span=wide pos=page width=None captionpos=None
+--- ```mermaid {pos=here}
+kind=diagram span=wide pos=here width=None captionpos=None
+--- ```mermaid {pos=force}
+kind=diagram span=wide pos=force width=None captionpos=None
+--- ```mermaid {pos=barrier}
+kind=diagram span=wide pos=barrier width=None captionpos=None
+--- ```mermaid {width=0.54}
+kind=diagram span=wide pos=top width=0.54 captionpos=None
+--- ```mermaid {width=1}
+kind=diagram span=wide pos=top width=1 captionpos=None
+--- ```mermaid {width=2}
+kind=diagram span=wide pos=top width=2 captionpos=None
+--- ```mermaid {width=12pt}
+kind=diagram span=wide pos=top width=12pt captionpos=None
+--- ```mermaid {width=0.5in}
+kind=diagram span=wide pos=top width=0.5in captionpos=None
+--- ```mermaid {width=\textwidth}
+kind=diagram span=wide pos=top width=\textwidth captionpos=None
+--- ```mermaid {width=\linewidth}
+kind=diagram span=wide pos=top width=\linewidth captionpos=None
+--- ```mermaid {captionpos=top}
+kind=diagram span=wide pos=top width=None captionpos=top
+--- ```mermaid {captionpos=bottom}
+kind=diagram span=wide pos=bottom width=None captionpos=bottom
+--- ```mermaid {span=column pos=here width=0.54 captionpos=top}
+kind=diagram span=column pos=here width=0.54 captionpos=top
+--- ```mermaid {span=wide pos=page width=12pt captionpos=bottom}
+kind=diagram span=wide pos=page width=12pt captionpos=bottom
+--- ```mermaid {span=full}
+ValueError: span must be column|wide, got 'full'
+--- ```mermaid {span=Wide}
+ValueError: span must be column|wide, got 'Wide'
+--- ```mermaid {pos=middle}
+ValueError: pos must be top|bottom|both|page|here|force|barrier, got 'middle'
+--- ```mermaid {captionpos=middle}
+ValueError: pos must be top|bottom|both|page|here|force|barrier, got 'middle'
+--- ```mermaid {width=3}
+ValueError: width fraction must be in (0, 2], got '3'
+--- ```mermaid {width=0}
+ValueError: width fraction must be in (0, 2], got '0'
+--- ```mermaid {width=abc}
+ValueError: width must be a fraction or TeX length, got 'abc'
+--- ```mermaid {width=12zz}
+ValueError: width must be a fraction or TeX length, got '12zz'
+--- ```mermaid {width=0.5\linewidth}
+ValueError: width must be a fraction or TeX length, got '0.5\\linewidth'
+--- ```mermaid {span=full pos=middle width=3 captionpos=middle}
+ValueError: span must be column|wide, got 'full'
+--- ```mermaid {pos=middle width=3 captionpos=middle}
+ValueError: pos must be top|bottom|both|page|here|force|barrier, got 'middle'
+--- ```mermaid {width=3 captionpos=middle}
+ValueError: pos must be top|bottom|both|page|here|force|barrier, got 'middle'
+
+=== weave_fragment attrs with [spans] diagram = "column"
+--- ```mermaid
+kind=diagram span=column pos=top width=None captionpos=None
+--- ```mermaid {width=0.54}
+kind=diagram span=column pos=top width=0.54 captionpos=None
+--- ```mermaid {span=wide}
+kind=diagram span=wide pos=top width=None captionpos=None
+--- ```mermaid {span=wide pos=here}
+kind=diagram span=wide pos=here width=None captionpos=None

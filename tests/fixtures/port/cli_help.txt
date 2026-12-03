@@ -1,0 +1,242 @@
+=== ikat --help
+usage: ikat [-h]
+            {build,weave,layout,check,templates,template,flowchart,barchart,lineplot,standalone,skeletons,skeleton,skills,version,help} ...
+
+Weave Markdown into camera-ready LaTeX.
+
+positional arguments:
+  {build,weave,layout,check,templates,template,flowchart,barchart,lineplot,standalone,skeletons,skeleton,skills,version,help}
+    build               md -> .tex -> .pdf in one go
+    weave               md -> .tex on stdout (no TeX needed)
+    layout              measure floats, suggest span/pos/width (no TeX needed)
+    check               report missing TeX packages for a .tex file
+    templates           list shipped preamble heads
+    template            print a shipped preamble head
+    flowchart           mermaid flowchart -> tikzpicture on stdout
+    barchart            grouped bar chart -> tikzpicture on stdout (JSON
+                        payload: title, ylabel, group_labels, series_names,
+                        values, mins, maxs; optional log_y, refline
+                        [x0,x1,y,label], legend, width)
+    lineplot            line plot -> tikzpicture on stdout (JSON payload:
+                        title, xlabel, ylabel, xs, names, yss, errs; optional
+                        legend, width)
+    standalone          one mermaid/chart fence -> figure PDF
+    skeletons           list shipped skeleton documents
+    skeleton            print a shipped skeleton document
+    skills              Bundled agent skill packs (list/show/install)
+    version             print ikat version
+    help                list commands, or one command's flags (`ikat help
+                        CMD`)
+
+options:
+  -h, --help            show this help message and exit
+
+=== ikat build --help
+usage: ikat build [-h] [--toml TOML] [--outdir OUTDIR] [--spec SPEC]
+                  [--bib BIB] [--author NAME] [--affiliation INST]
+                  [--author-affil A:N[,N…]] [--authors-max N]
+                  [--engine ENGINE] [--bib-style BIB_STYLE]
+                  [--ensure-packages] [--no-pdf]
+                  md
+
+positional arguments:
+  md
+
+options:
+  -h, --help            show this help message and exit
+  --toml TOML
+  --outdir OUTDIR
+  --spec SPEC           BuildSpec JSON (diagrams/plots/captions/...)
+  --bib BIB             .bib file: cite only its keys (else all keys pass)
+  --author NAME         full author name; repeatable (replaces the scalar
+                        author)
+  --affiliation INST    institute in display order; repeatable
+  --author-affil A:N[,N…]
+                        mark author A (1-based) with affiliations N (1-based);
+                        repeatable
+  --authors-max N       collapse to the first N names + ', et al.' (0 = never)
+  --engine ENGINE       pdflatex (default), tectonic, or texres
+  --bib-style BIB_STYLE
+  --ensure-packages
+  --no-pdf              stop after .tex (no TeX needed)
+
+=== ikat weave --help
+usage: ikat weave [-h] [--toml TOML] [--spec SPEC] [--bib BIB] [--author NAME]
+                  [--affiliation INST] [--author-affil A:N[,N…]]
+                  [--authors-max N]
+                  md
+
+positional arguments:
+  md
+
+options:
+  -h, --help            show this help message and exit
+  --toml TOML
+  --spec SPEC
+  --bib BIB             .bib file: cite only its keys (else all keys pass)
+  --author NAME         full author name; repeatable (replaces the scalar
+                        author)
+  --affiliation INST    institute in display order; repeatable
+  --author-affil A:N[,N…]
+                        mark author A (1-based) with affiliations N (1-based);
+                        repeatable
+  --authors-max N       collapse to the first N names + ', et al.' (0 = never)
+
+=== ikat layout --help
+usage: ikat layout [-h] [--toml TOML] [--spec SPEC] [--json] [--apply] md
+
+positional arguments:
+  md
+
+options:
+  -h, --help   show this help message and exit
+  --toml TOML
+  --spec SPEC
+  --json       raw suggestion JSON
+  --apply      rewrite fence attrs in place
+
+=== ikat check --help
+usage: ikat check [-h] [--install] [--verbose] tex
+
+positional arguments:
+  tex
+
+options:
+  -h, --help  show this help message and exit
+  --install   tlmgr install what's missing
+  --verbose
+
+=== ikat templates --help
+usage: ikat templates [-h]
+
+options:
+  -h, --help  show this help message and exit
+
+=== ikat template --help
+usage: ikat template [-h] [--show-preset] name
+
+positional arguments:
+  name
+
+options:
+  -h, --help     show this help message and exit
+  --show-preset
+
+=== ikat flowchart --help
+usage: ikat flowchart [-h] file
+
+positional arguments:
+  file        file or - for stdin
+
+options:
+  -h, --help  show this help message and exit
+
+=== ikat barchart --help
+usage: ikat barchart [-h] [--preset PRESET] [--legend LEGEND] [--width W]
+                     [file]
+
+positional arguments:
+  file             JSON file or - for stdin
+
+options:
+  -h, --help       show this help message and exit
+  --preset PRESET  preset JSON file or - for stdin (conflicts with FILE)
+  --legend LEGEND  position keyword (overrides payload)
+  --width W        fill (default) or a fraction of \linewidth, 0.2..1.0
+
+=== ikat lineplot --help
+usage: ikat lineplot [-h] [--preset PRESET] [--legend LEGEND] [--width W]
+                     [file]
+
+positional arguments:
+  file             JSON file or - for stdin
+
+options:
+  -h, --help       show this help message and exit
+  --preset PRESET  preset JSON file or - for stdin (conflicts with FILE)
+  --legend LEGEND  position keyword (overrides payload)
+  --width W        fill (default) or a fraction of \linewidth, 0.2..1.0
+
+=== ikat standalone --help
+usage: ikat standalone [-h] [--out OUT] [--engine ENGINE] md
+
+positional arguments:
+  md               markdown file or - for stdin
+
+options:
+  -h, --help       show this help message and exit
+  --out OUT        PDF path (default fig.pdf)
+  --engine ENGINE  pdflatex (default), tectonic, or texres
+
+=== ikat skeletons --help
+usage: ikat skeletons [-h]
+
+options:
+  -h, --help  show this help message and exit
+
+=== ikat skeleton --help
+usage: ikat skeleton [-h] name
+
+positional arguments:
+  name
+
+options:
+  -h, --help  show this help message and exit
+
+=== ikat skills --help
+usage: ikat skills [-h] {list,show,install} ...
+
+positional arguments:
+  {list,show,install}
+    list               List the bundled skills and what triggers them
+    show               Print one bundled SKILL.md verbatim
+    install            Copy the bundled skills into agent skill directories
+
+options:
+  -h, --help           show this help message and exit
+
+=== ikat skills list --help
+usage: ikat skills list [-h]
+
+options:
+  -h, --help  show this help message and exit
+
+=== ikat skills show --help
+usage: ikat skills show [-h] name
+
+positional arguments:
+  name        Bundled skill name (see `ikat skills list`)
+
+options:
+  -h, --help  show this help message and exit
+
+=== ikat skills install --help
+usage: ikat skills install [-h] [--dest DIR] [--project] [--skill NAME]
+                           [--force]
+
+options:
+  -h, --help    show this help message and exit
+  --dest DIR    Skills directory to install into (repeatable). Default:
+                ~/.claude/skills, ~/.config/opencode/skills,
+                ~/.pi/agent/skills, ~/.agents/skills
+  --project     Install into ./.claude/skills, ./.opencode/skills and
+                ./.agents/skills instead
+  --skill NAME  Only this skill (repeatable). Default: every bundled skill
+  --force       Overwrite existing skill directories
+
+=== ikat version --help
+usage: ikat version [-h]
+
+options:
+  -h, --help  show this help message and exit
+
+=== ikat help --help
+usage: ikat help [-h] [--json] [command]
+
+positional arguments:
+  command     a subcommand to explain (default: list every command)
+
+options:
+  -h, --help  show this help message and exit
+  --json      dump the agent-tool registry (the MCP tool surface) as JSON
+              instead of CLI help; overrides COMMAND

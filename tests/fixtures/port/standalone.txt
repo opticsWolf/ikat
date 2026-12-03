@@ -1,0 +1,136 @@
+=== fence_to_tikz(mermaid, examples/ikat-paper fence #0)
+\begin{tikzpicture}[>=Stealth,
+  every node/.style={align=center,font=\small},
+  box/.style={draw,rounded corners=2pt,fill=gray!8},
+  dia/.style={draw,diamond,aspect=2,fill=blue!8},
+  stad/.style={draw,rounded corners=10pt,fill=gray!8},
+  sub/.style={draw,double,fill=gray!8},
+  hex/.style={draw,rounded corners=2pt,fill=black,text=white}]
+  \node (src) at (-2.1,0.0) [box] {manuscript.md\\+ ikat.toml};
+  \node (core) at (0.0,-1.4) [box] {weave: Rust core};
+  \node (spec) at (2.1,0.0) [box] {BuildSpec JSON};
+  \node (body) at (0.0,-2.7) [box] {woven body};
+  \node (doc) at (0.0,-4.1) [box] {assemble:\\body + template};
+  \node (eng) at (0.0,-5.5) [dia] {engine?};
+  \node (pdfa) at (-2.1,-8.3) [box] {PDF};
+  \node (pdfb) at (2.1,-8.3) [box] {PDF};
+  \draw[->] (src) -- (core);
+  \draw[->] (spec) -- (core);
+  \draw[->] (core) -- (body);
+  \draw[->] (body) -- (doc);
+  \draw[->] (doc) -- (eng);
+  \draw[->] (eng) -- (pdfa) node[midway,above,fill=white,inner sep=1pt,font=\footnotesize] {pdflatex};
+  \draw[->] (eng) -- (pdfb) node[midway,above,fill=white,inner sep=1pt,font=\footnotesize] {tectonic};
+\end{tikzpicture}
+
+=== wrap_standalone(fence_to_tikz(mermaid, …))
+\documentclass[tikz,border=5pt]{standalone}
+\usetikzlibrary{shapes.geometric,arrows.meta,positioning}
+\begin{document}
+\begin{tikzpicture}[>=Stealth,
+  every node/.style={align=center,font=\small},
+  box/.style={draw,rounded corners=2pt,fill=gray!8},
+  dia/.style={draw,diamond,aspect=2,fill=blue!8},
+  stad/.style={draw,rounded corners=10pt,fill=gray!8},
+  sub/.style={draw,double,fill=gray!8},
+  hex/.style={draw,rounded corners=2pt,fill=black,text=white}]
+  \node (src) at (-2.1,0.0) [box] {manuscript.md\\+ ikat.toml};
+  \node (core) at (0.0,-1.4) [box] {weave: Rust core};
+  \node (spec) at (2.1,0.0) [box] {BuildSpec JSON};
+  \node (body) at (0.0,-2.7) [box] {woven body};
+  \node (doc) at (0.0,-4.1) [box] {assemble:\\body + template};
+  \node (eng) at (0.0,-5.5) [dia] {engine?};
+  \node (pdfa) at (-2.1,-8.3) [box] {PDF};
+  \node (pdfb) at (2.1,-8.3) [box] {PDF};
+  \draw[->] (src) -- (core);
+  \draw[->] (spec) -- (core);
+  \draw[->] (core) -- (body);
+  \draw[->] (body) -- (doc);
+  \draw[->] (doc) -- (eng);
+  \draw[->] (eng) -- (pdfa) node[midway,above,fill=white,inner sep=1pt,font=\footnotesize] {pdflatex};
+  \draw[->] (eng) -- (pdfb) node[midway,above,fill=white,inner sep=1pt,font=\footnotesize] {tectonic};
+\end{tikzpicture}
+\end{document}
+
+=== fence_to_tikz(chart, preset JSON)
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, ymin=0.9, ymax=2.1,
+  title={t},
+  ylabel={y},
+  ybar, bar width=0.32,
+  enlarge x limits=0.25, enlarge y limits=false,
+  xtick=data,
+  x tick label style={rotate=45,anchor=east},
+  xticklabels={{a},{b}},
+  legend style={at={(0.02,0.98)},anchor=north west,font=\footnotesize},
+  error bars/y dir=both, error bars/y explicit,
+]
+  \addplot+[error bars/.cd,y explicit] coordinates {
+    (1,1 ) +- (0,0 )
+    (2,2 ) +- (0,0 )
+  };
+  \addlegendentry{s}
+\end{axis}
+\end{tikzpicture}
+
+=== wrap_standalone(fence_to_tikz(chart, …))
+\documentclass[tikz,border=5pt]{standalone}
+\usetikzlibrary{shapes.geometric,arrows.meta,positioning}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\begin{document}
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, ymin=0.9, ymax=2.1,
+  title={t},
+  ylabel={y},
+  ybar, bar width=0.32,
+  enlarge x limits=0.25, enlarge y limits=false,
+  xtick=data,
+  x tick label style={rotate=45,anchor=east},
+  xticklabels={{a},{b}},
+  legend style={at={(0.02,0.98)},anchor=north west,font=\footnotesize},
+  error bars/y dir=both, error bars/y explicit,
+]
+  \addplot+[error bars/.cd,y explicit] coordinates {
+    (1,1 ) +- (0,0 )
+    (2,2 ) +- (0,0 )
+  };
+  \addlegendentry{s}
+\end{axis}
+\end{tikzpicture}
+\end{document}
+
+=== wrap_standalone(lineplot_to_tikz(…)) — pgfplots branch
+\documentclass[tikz,border=5pt]{standalone}
+\usetikzlibrary{shapes.geometric,arrows.meta,positioning}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\begin{document}
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, ymin=0.78, ymax=2.22, xmin=1, xmax=2,
+  title={t},
+  xlabel={x},
+  ylabel={y},
+  enlarge x limits=false, enlarge y limits=false,
+  legend style={at={(0.02,0.98)},anchor=north west,font=\footnotesize},
+  error bars/y dir=both, error bars/y explicit,
+]
+  \addplot+[error bars/.cd,y explicit] coordinates {
+    (1,1) +- (0,0.1)
+    (2,2) +- (0,0.1)
+  };
+  \addlegendentry{s}
+\end{axis}
+\end{tikzpicture}
+\end{document}
+
+=== fence_to_tikz errors
+fence_to_tikz('python', 'x') -> ValueError: standalone needs a mermaid|chart fence, got 'python'
+fence_to_tikz('mermaid', 'bogus !!') -> ValueError: mermaid fence: first line must be `graph TD/LR/...`
+ --> line 1
+bogus !!
+fence_to_tikz('chart', '{oops') -> ValueError: chart fence: preset <preset>: preset: key must be a string at line 1 column 2
+wrap_standalone('no picture here') -> ValueError: standalone needs a tikzpicture body
