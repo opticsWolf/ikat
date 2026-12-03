@@ -46,12 +46,15 @@ fn flowchart_to_tikz(src: &str) -> PyResult<String> {
 ///
 /// `values/mins/maxs` are per-series lists over groups:
 /// `values[s][i]` is series `s` at group `i`. `legend` is a position
-/// keyword (`auto` default: first collision-free inside corner, else
-/// below; `below`, `top-left`, `top-right`, `bottom-left`,
-/// `bottom-right`, `outside-right`).
+/// keyword (`auto` default: first collision-free corner at the
+/// legend's own size, else below; `below`, `top-left`, `top-right`,
+/// `bottom-left`, `bottom-right`, `outside-right`). `width` is the
+/// axis width as a fraction of `\linewidth` (`None` = fill the space
+/// given; labels are reserved inside it). Bars, whiskers, the legend
+/// and a refline label are boxes that never overlap.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (title, ylabel, log_y, group_labels, series_names, values, mins, maxs, refline, legend="auto"))]
+#[pyo3(signature = (title, ylabel, log_y, group_labels, series_names, values, mins, maxs, refline, legend="auto", width=None))]
 fn barchart_to_tikz(
     title: &str,
     ylabel: &str,
@@ -63,8 +66,13 @@ fn barchart_to_tikz(
     maxs: Vec<Vec<f64>>,
     refline: Option<(f64, f64, f64, String)>,
     legend: &str,
+    width: Option<f64>,
 ) -> PyResult<String> {
     let legend = plot::LegendPos::parse(legend).map_err(verr)?;
+    let width = match width {
+        Some(f) => plot::PlotWidth::from_frac(f).map_err(verr)?,
+        None => plot::PlotWidth::FILL,
+    };
     plot::barchart(
         title,
         ylabel,
@@ -76,14 +84,16 @@ fn barchart_to_tikz(
         &maxs,
         refline,
         legend,
+        width,
     )
     .map_err(verr)
 }
 
 /// Line plot with symmetric error bars → `tikzpicture` (pgfplots).
-/// `legend` is a position keyword (see `barchart_to_tikz`).
+/// `legend`/`width` are the bar chart's (`width` = fraction of
+/// `\linewidth`, `None` = fill).
 #[pyfunction]
-#[pyo3(signature = (title, xlabel, ylabel, xs, names, yss, errs, legend="auto"))]
+#[pyo3(signature = (title, xlabel, ylabel, xs, names, yss, errs, legend="auto", width=None))]
 fn lineplot_to_tikz(
     title: &str,
     xlabel: &str,
@@ -93,8 +103,13 @@ fn lineplot_to_tikz(
     yss: Vec<Vec<f64>>,
     errs: Vec<Vec<f64>>,
     legend: &str,
+    width: Option<f64>,
 ) -> PyResult<String> {
     let legend = plot::LegendPos::parse(legend).map_err(verr)?;
+    let width = match width {
+        Some(f) => plot::PlotWidth::from_frac(f).map_err(verr)?,
+        None => plot::PlotWidth::FILL,
+    };
     if names.len() != yss.len() || names.len() != errs.len() {
         return Err(verr(crate::error::Error::data(
             "lineplot: names/yss/errs length mismatch",
@@ -107,7 +122,7 @@ fn lineplot_to_tikz(
         .zip(errs.into_iter())
         .map(|((n, y), e)| (n.as_str(), y, e))
         .collect();
-    plot::lineplot(title, xlabel, ylabel, &xs, &series, legend).map_err(verr)
+    plot::lineplot(title, xlabel, ylabel, &xs, &series, legend, width).map_err(verr)
 }
 
 /// Benchmark-JSON preset → `tikzpicture` (see `plot` for emitters).

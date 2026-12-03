@@ -63,12 +63,9 @@ use serde::Serialize;
 pub(crate) const TIKZ_MARGIN_X: f64 = 1.7;
 pub(crate) const TIKZ_MARGIN_Y: f64 = 0.8;
 
-/// pgfplots default axis geometry in cm (`width=240pt`,
-/// `height=207pt`), plus title above and axis labels. The emitters
-/// set no explicit dims, so every plot ships at this natural size
-/// before `width=` scaling.
-const PLOT_W1: f64 = 9.5;
-const PLOT_H1: f64 = 8.8;
+/// pgfplots' default height/width aspect (207pt/240pt): a plot fills
+/// the width it is given, and its height follows from that.
+const PLOT_ASPECT: f64 = 207.0 / 240.0;
 /// Extra height when the legend sits below the axis (one row).
 const LEGEND_BELOW_CM: f64 = 0.8;
 
@@ -370,15 +367,52 @@ pub(crate) fn measure_tikz(tikz: &str) -> Option<(f64, f64, f64)> {
     Some((w.max(1.0), h.max(1.0), crowd_floor(&nodes)))
 }
 
-/// Natural content size of one plot preset: pgfplots defaults, plus
-/// a legend row when the preset puts the legend below the axis.
-pub(crate) fn measure_plot(preset_src: &str) -> (f64, f64) {
-    let below = serde_json::from_str::<serde_json::Value>(preset_src)
-        .ok()
-        .and_then(|v| v.get("legend").and_then(|l| l.as_str()).map(|s| s.to_string()))
+/// Natural content size of one plot preset: the width it is given
+/// (`avail_cm`) times pgfplots' aspect, plus everything the preset
+/// stacks outside the axis box — the under-axis legend row, the source
+/// note (counted in wrapped lines) and the rotated x tick labels,
+/// which hang below the axis by their own diagonal.
+///
+/// A filled plot has no fixed natural width any more: the emitter sets
+/// `width=\linewidth`, so the axis *is* the space it lands in and
+/// there is nothing to shrink. The aspect (0.87) is measured on the
+/// emitters' own output; the extra rows come from the same estimates
+/// `plot.rs` uses for its collision model.
+pub(crate) fn measure_plot(preset_src: &str, avail_cm: f64) -> (f64, f64) {
+    let preset = serde_json::from_str::<serde_json::Value>(preset_src).ok();
+    let field = |k: &str| preset.as_ref().and_then(|v| v.get(k));
+    // `auto` may still fall back to the under-axis row: count it.
+    let below = field("legend")
+        .and_then(|l| l.as_str())
         .map(|s| s == "below")
-        .unwrap_or(false);
-    (PLOT_W1, PLOT_H1 + if below { LEGEND_BELOW_CM } else { 0.0 })
+        .unwrap_or(true);
+    let note_cm = field("footnote")
+        .and_then(|f| f.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            // `ootnotesize` in an 8.9cm plot fits ~78 glyphs a line.
+            let lines = (s.chars().count() as f64 / 78.0).ceil().max(1.0);
+            0.40 * lines + 0.12
+        })
+        .unwrap_or(0.0);
+    // Rotated 45° x tick labels: the diagonal past the axis box.
+    let tick_cm = field("group_labels")
+        .and_then(|g| g.as_array())
+        .map(|a| {
+            let longest = a
+                .iter()
+                .filter_map(|l| l.as_str())
+                .map(|l| l.chars().count())
+                .max()
+                .unwrap_or(0);
+            ((longest as f64 * 0.20 + 0.42) * std::f64::consts::FRAC_1_SQRT_2 - 0.90).max(0.0)
+        })
+        .unwrap_or(0.0);
+    let h = PLOT_ASPECT * avail_cm
+        + if below { LEGEND_BELOW_CM } else { 0.0 }
+        + note_cm
+        + tick_cm;
+    (avail_cm, h)
 }
 
 /// Natural content size of one pipe table: rows times row pitch,
@@ -476,22 +510,17 @@ pub(crate) fn suggest_for(
     // Diagrams and plots: fit width for the column first.
     if kind == "plot" {
         // Data graphics pin to their paragraph ([H] prints exactly
-        // where declared); size is bounded by the axis defaults, so
-        // only the width shrinks, never the placement.
-        let mut w = fit_width(col, w1).min(1.0);
-        if w < p.min_width {
-            w = p.min_width;
-        }
-        let width = if w < 0.995 { Some(w) } else { None };
-        let h = h1 * w + cap;
+        // where declared) and fill it: the emitters set
+        // `width=\linewidth`, so the axis *is* the column and there is
+        // no width to suggest — a `width=` attr would only shrink a
+        // plot that already fits (`0.98` headroom included, that is a
+        // 2% loss of text size for nothing). Height still predicts the
+        // placement, so the reason keeps it.
+        let h = h1 + cap;
         let reason = format!(
-            "plot est {w1:.1}x{h1:.1}cm natural: width={} pins [H] at {h:.1}cm with caption",
-            match width {
-                Some(v) => format!("{v:.2}"),
-                None => "natural".to_string(),
-            }
+            "plot fills the {col:.1}cm column (width=\\linewidth), est {h:.1}cm tall with caption: pins [H]"
         );
-        return ("column".to_string(), "force".to_string(), width, reason);
+        return ("column".to_string(), "force".to_string(), None, reason);
     }
     // Diagrams: `width=` shrinks for COLUMN OVERFLOW only, never for
     // height — coordinates scale but text does not, so shrinking a
@@ -900,7 +929,11 @@ pub fn suggest_layout(
             .map(|k| k == "bar" || k == "line")
             .unwrap_or(false);
         let kind = if is_preset { "plot" } else { "picture" };
-        let (w1, h1) = if is_preset { measure_plot(preset_src) } else { (0.0, 0.0) };
+        let (w1, h1) = if is_preset {
+            measure_plot(preset_src, p.column_cm)
+        } else {
+            (0.0, 0.0)
+        };
         let cur = spec.plot_attrs.get(key).map(|s| s.as_str()).unwrap_or("");
         let (cur_span, cur_pos, cur_width) = parse_loose_attrs(cur);
         let (span, pos, width, reason) = if is_preset {
@@ -1190,10 +1223,50 @@ mod tests {
     }
 
     #[test]
-    fn plot_pins_force_at_fit_width() {
-        let (span, pos, width, _) = suggest_for(&pol(), "plot", PLOT_W1, PLOT_H1, "default", "default", false, 0.0);
+    fn plot_pins_force_and_fills_the_column() {
+        // The emitters fill the given width, so a plot has no width to
+        // suggest: `force` + no `width=` attr (`width=` would shrink a
+        // plot that already fits).
+        let (col, _, _) = (8.9, 0.0, 0.0);
+        let (w1, h1) = measure_plot(&plot_preset(), col);
+        assert!((w1 - col).abs() < 1e-9, "fills the column, got {w1}");
+        assert!(h1 > 0.8 * col && h1 < col, "aspect height, got {h1}");
+        let (span, pos, width, reason) = suggest_for(&pol(), "plot", w1, h1, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("column", "force"));
-        assert!(width.is_some(), "natural 9.5cm overflows the column");
+        assert!(width.is_none(), "nothing to shrink: {reason}");
+        assert!(reason.contains("width=\\linewidth"), "named: {reason}");
+    }
+
+    #[test]
+    fn plot_height_counts_the_below_legend_the_note_and_rotated_ticks() {
+        let (_, bare) = measure_plot(&plot_preset(), 8.9);
+        // One note line plus its gap.
+        let (_, noted) = measure_plot(
+            &serde_json::json!({"kind": "bar", "footnote": "source", "legend": "top-right"})
+                .to_string(),
+            8.9,
+        );
+        assert!((noted - (bare + 0.52)).abs() < 1e-9, "bare {bare}, noted {noted}");
+        // Horizon labels cost a row; the default `auto` legend counts
+        // the under-axis row because it may fall back there.
+        let (_, both) = measure_plot(
+            &serde_json::json!({
+                "kind": "bar", "footnote": "source",
+                "group_labels": ["scale 1 (640c/1520e)"],
+            })
+            .to_string(),
+            8.9,
+        );
+        assert!(both > noted + LEGEND_BELOW_CM, "rotated ticks add depth: {both}");
+    }
+
+    /// A bare preset with a pinned legend, so the height arithmetic is
+    /// exact (an absent/`auto` legend counts the under-axis row).
+    fn plot_preset() -> String {
+        serde_json::json!({
+            "kind": "bar", "title": "t", "ylabel": "y", "legend": "top-right",
+        })
+        .to_string()
     }
 
     #[test]

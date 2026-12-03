@@ -31,8 +31,8 @@ ikat check DOC.tex [--install] [--verbose]                   # exit 1 if missing
 ikat templates | ikat template NAME [--show-preset]
 ikat skeletons | ikat skeleton skeleton-plain
 printf 'graph TD\na[x]-->b[y]\n' | ikat flowchart -
-echo '{...}' | ikat barchart - [--legend WORD]    # JSON payload, stdout tikzpicture
-echo '{...}' | ikat lineplot - [--legend WORD]
+echo '{...}' | ikat barchart - [--legend WORD] [--width W]   # JSON payload, stdout tikz
+echo '{...}' | ikat lineplot - [--legend WORD] [--width W]
 ikat standalone FIG.md --out fig.pdf             # one mermaid|chart fence → PDF
 ikat layout DOC.md [--toml T] [--spec S.json] [--json] [--apply]  # no TeX needed
 ikat skills list | show ikat-cli | install [--dest DIR…] [--project] [--skill N…] [--force]
@@ -41,22 +41,30 @@ ikat version
 ```
 
 `barchart` payload: `title ylabel group_labels series_names values mins maxs`
-+ optional `log_y refline:[x0,x1,y,label] legend`.
-`lineplot` payload: `title xlabel ylabel xs names yss errs` + optional `legend`.
++ optional `log_y refline:[x0,x1,y,label] legend width`.
+`lineplot` payload: `title xlabel ylabel xs names yss errs` + optional
+`legend width`.
 `--preset FILE|-`: benchmark JSON instead of a payload (`kind bar|line`,
 `series_names` shared; bar adds `group_labels values mins maxs`, line adds
-`xs yss errs`; optional `legend footnote`). Python: `load_preset(path_or_json).
+`xs yss errs`; optional `legend width footnote`). Python: `load_preset(path_or_json).
+`--width fill|0.2..1.0`: `fill` (default) emits `width=\linewidth`, so the
+axis fills the float after reserving the y label and tick labels; a fraction
+pins a narrower axis.
 
 ## Legend keyword
 
 `auto` (default) → `below` → `top-left` `top-right` `bottom-left`
 `bottom-right` → `outside-right`. Anything else is a build error.
 
-`auto` tries inside corners in TL, TR, BR, BL order, testing each
-against the drawn data (line + error-bar segments; bar slots to the
-whisker top, log-mapped; refline) on conservatively padded ranges,
-and falls back below when all four are occupied. Inside corners
-cannot touch axis labels; the below row clears tick labels.
+`auto` tries inside corners in TL, TR, BR, BL order at the legend's
+*measured* size, testing each box against the drawn data (line +
+error-bar segments; bar slots to the whisker top, log-mapped; refline;
+the refline label) and falls back below when all four are occupied. The
+refline label takes the first free slot along its line — above it at
+either end, then a shelf above the bars it would cross — so labels,
+legend, bars and whiskers never overlap. Inside corners cannot touch
+axis labels; the below row's drop follows the longest rotated tick
+label.
 
 ## Diagram subsets (all through `flowchart_to_tikz`, header dispatch)
 
@@ -332,7 +340,7 @@ The same Rust-backed operations are available through four entry points:
 
 ```python
 from ikat import build_from_paths, BuildSpec, DiagramEntry, bib_keys
-from ikat import barchart_to_tikz, lineplot_to_tikz  # legend="auto"
+from ikat import barchart_to_tikz, lineplot_to_tikz  # legend="auto", width=None (fill)
 from ikat import compile_pdf, check_tex_env, ensure_tex_packages
 ```
 

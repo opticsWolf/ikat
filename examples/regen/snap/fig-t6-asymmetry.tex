@@ -1,9 +1,10 @@
 \begin{tikzpicture}
 \begin{axis}[
+  width={\linewidth-2.8978cm}, ymin=8.0673, ymax=968.6347,
   title={T6: transaction-dimension work costs an order more},
   ylabel={latency (ms, log)},
   ybar, bar width=0.32,
-  enlarge x limits=0.25,
+  enlarge x limits=0.25, enlarge y limits=false,
   ymode=log, log origin=infty,
   xtick=data,
   x tick label style={rotate=45,anchor=east},
@@ -22,5 +23,5 @@
   };
   \addlegendentry{scale 3}
 \end{axis}
+\node[anchor=north west,align=left,font=\footnotesize,text=black!85,inner sep=0pt,outer sep=0pt,text width=\linewidth] at ([yshift=-3pt]current bounding box.south west) {PRELIMINARY — non-reference hardware; medians of 5, bars show min/max. First readings, not reference figures (paper §5).};
 \end{tikzpicture}
-{\footnotesize PRELIMINARY — non-reference hardware; medians of 5, bars show min/max. First readings, not reference figures (paper §5).\par}

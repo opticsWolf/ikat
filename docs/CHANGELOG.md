@@ -182,6 +182,75 @@ heights of dead air. Both are general now, not figure-specific.
   `test_rank_pitch_is_compact_and_grows_only_for_labels` in pytest; the
   fixture sweep calls `assert_titles_clear` on every emitted subgraph.
 
+### Text flow around headings and floats (also in v0.13.7)
+
+- **No stretch voids under headings**: generated preambles, template
+  heads and skeletons get `\raggedbottom` (`[typography] ragged_bottom`,
+  default on) and `\ikatkeep{3\baselineskip}` replaces `\needspace`
+  before headings, so two-column vertical justification no longer pumps
+  a heading's afterskip into a 77pt gap.
+- **Widow/club guards that stick**: set in one `\AtBeginDocument` block
+  (classes reset them at load; `\@clubpenalty` is pinned too), and the
+  skeleton path now receives `[typography]` at all.
+- **In-text float spacing**: `\intextsep` is one baseline with no
+  shrink in every class, so a `here` figure's caption no longer touches
+  the next paragraph.
+- **Ragged-right headings** where the class justifies them (centred
+  IEEEtran headings untouched), so narrow-column headings no longer
+  spread their words.
+- **Caption-to-rule gap**: table captions inside the 0.13.7 minipage
+  sat on the first rule (article's `\belowcaptionskip` is 0pt); both
+  class skips are zeroed in the box and an explicit gap faces the table.
+- Late preamble lines splice before the first code `\begin{document}`
+  (a comment mentioning it broke revtex).
+
+### Plot layout: width fill, collision boxes, readable note (also in v0.13.7)
+
+Plot layout: the axis fills the space it is given, and nothing drawn
+in it overlaps anything else. Driven by the paper's bar chart "Branch
+cost is ancestry, not divergence" (`examples/regen/fig-trunk-branch`:
+log-y, two series, a reference line labelled "zero-write fork", a
+source note), generalised to both emitters.
+
+- **Width follows the float** (`PlotWidth`): every plot emits
+  `width=` against the surrounding `\linewidth` — `fill` by default, or
+  a pinned fraction (`width` in the preset JSON / `--width` on the CLI /
+  `width=` on `barchart_to_tikz`/`lineplot_to_tikz`). pgfplots measures
+  the whole axis description, so the y label and tick labels are
+  reserved *inside* the width and the box takes the rest; the rotated
+  categorical tick labels, which pgfplots cannot measure, have their
+  diagonal estimated and taken off too (`rot_label_reserve_cm`), so the
+  picture no longer overhangs its slot. A fixed `240pt` axis in a wide
+  float used to leave half the space empty.
+- **Legend, refline label, bars and whiskers are collision boxes.**
+  The `auto` legend is tested at its *measured* size instead of an
+  oversized 30%×25% corner, so a one-row legend takes the free air
+  over the bars; the under-axis row's drop follows the longest rotated
+  tick label (the fixed `0.18` sat inside 45° labels). The refline
+  label is placed first, into the first free slot along its line —
+  above the right end, above the left end, then a "shelf" lifted above
+  the bar band it would cross — so "zero-write fork" no longer runs
+  over the Q3 bars, under the legend, or into the axis clip.
+- **Y limits are explicit** (`data ± 10%`, pgfplots' measured default,
+  plus one label row when a refline needs a shelf), so the drawn axis
+  *is* the box the collision model tested and no whisker is clipped.
+- **The source note is part of the picture**: a TikZ node inside the
+  `tikzpicture`, `\footnotesize` (caption size) and `black!85`, 3pt
+  under the lowest drawn edge, as wide as the plot. Appended after
+  `\end{tikzpicture}` it was cropped away by the standalone `preview`
+  build every plot goes through, and when it survived it landed a
+  paragraph below the axis in light grey.
+- **Measurement and surfaces agree**: `measure_plot` returns the
+  column width (a filled plot has no natural width to fit) plus a
+  height from the measured aspect and the rows stacked outside the box;
+  plot suggestions are `force` with no `width=` attr (it only shrank a
+  plot that already fit). Registry/MCP gained the `width` parameter,
+  the CLI `--width`, and the skills document both.
+- Showcase fixtures (`examples/regen`, `examples/ikat-paper`) regenerate
+  their snapshots; the standalone wrappers now compile at the printed
+  column width (8.9cm) and the showcase plots no longer pin `width=0.75`.
+  221 cargo + 144 pytest.
+
 ## v0.13.6 — 2026-11-09
 
 Submitted-manuscript fixes: tables fit the page, symbols stop failing,
