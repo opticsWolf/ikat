@@ -7,6 +7,41 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
+## v0.14.0 — R0: port oracle and optional pyo3
+
+Stage R0 of the Rust port (`docs/PORT-TO-RUST.md`) — foundation only,
+no behaviour change. `tests/test_paper.py` stays byte-identical and
+every emitted `.tex`/`.md` byte is unchanged; `cargo test` is 272
+passed / 1 ignored before and after.
+
+- **PyO3 is optional** (`Cargo.toml`, `src/lib.rs`): `pyo3` is an
+  optional dependency behind the `python` feature, `crate-type` is
+  `["cdylib", "rlib"]`, `default = []`, and `extension-module` moved
+  out of the dependency into that feature. Every
+  `#[pyfunction]`/`#[pymodule]` (with the `verr` helper and the
+  prelude import) is `#[cfg(feature = "python")]`, so `cargo test` and
+  a downstream Rust build link nothing Python-specific.
+  `[tool.maturin] features = ["python"]` keeps `maturin develop`
+  producing the same `ikat._core`, and the `tectonic` feature is
+  untouched.
+- **Version drift fixed** (`src/lib.rs`, `python/ikat/__init__.py`,
+  `registry.py`): `_core.__version__` is `env!("CARGO_PKG_VERSION")`,
+  the package re-exports it, and the registry/CLI read that — the
+  Python literal that said 0.13.6 while everything else said 0.13.7 is
+  gone. `tests/test_version.py` pins the module to `Cargo.toml`,
+  `pyproject.toml` and `Cargo.lock`.
+- **Port oracle** (`tests/fixtures/port/`, `tests/test_port_oracle.py`):
+  the Python layer's current output recorded as checked-in fixtures —
+  fence attribute lines with every error and their read order, the
+  span/pos grids, `figure_env` strings, `extract_fences` on the
+  showcase, standalone wrappers, `layout` report + apply rewrites,
+  `with_file` error renderings (md vs head-file attribution,
+  `line == 0` omission), `BuildSpec` JSON round-trip, `texenv.needs`,
+  `llm_tool_definitions()` and every `--help` text. A generator script
+  regenerates them; a pytest regenerates in memory and requires
+  byte-identical output, so every later stage diffs against bytes
+  instead of against a description.
+
 ## v0.13.7 — table layout in the flow
 
 Table decisions were re-ordered and re-measured: a table is never
