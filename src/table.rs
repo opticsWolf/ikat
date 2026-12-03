@@ -86,6 +86,8 @@ const SCRIPT_FACTOR: f64 = 0.78;
 /// previous 6/3/2pt: tables breathe without turning airy.
 const PAD_TEX: [&str; 3] = ["7pt", "4pt", "3pt"];
 const PAD_CM: [f64; 3] = [0.25, 0.15, 0.12];
+/// Padding for a table nothing can hold (see `table_block`).
+const SQUEEZE_PAD_TEX: &str = "1pt";
 /// Vertical breathing room: `\arraystretch` opens the rows (LaTeX's
 /// 1.0 is cramped) and `\extrarowheight` — an `array` length, and
 /// `tabularx` loads `array` — lifts the glyphs off the `\hline`
@@ -270,11 +272,26 @@ pub(crate) fn longest_segment(tok: &str) -> f64 {
     worst.max(table_token_len(&cur))
 }
 
+/// The header row is set `\textbf`: Computer Modern bold extended
+/// runs ~14% wider than the regular face (measured: a bold
+/// `Thicknesses` at `\scriptsize` overran a column the regular ruler
+/// cleared by 2pt).
+const BOLD_FACTOR: f64 = 1.15;
+
+/// Ruler weight of row `i`: the header (row 0) is bold.
+fn row_weight(i: usize) -> f64 {
+    if i == 0 {
+        BOLD_FACTOR
+    } else {
+        1.0
+    }
+}
+
 pub(crate) fn worst_token_cm(rows: &[Vec<String>]) -> f64 {
     rows.iter()
-        .flat_map(|r| r.iter())
-        .flat_map(|c| c.split_whitespace())
-        .map(longest_segment)
+        .enumerate()
+        .flat_map(|(i, r)| r.iter().map(move |c| (i, c)))
+        .flat_map(|(i, c)| c.split_whitespace().map(move |t| longest_segment(t) * row_weight(i)))
         .reduce(f64::max)
         .unwrap_or(0.0)
         * TABLE_TOKEN_CM
@@ -321,19 +338,23 @@ pub(crate) fn split_est_se(cell: &str) -> Option<String> {
 /// break halves them); other cells measure whole as before.
 pub(crate) fn worst_stacked_cm(rows: &[Vec<String>]) -> f64 {
     rows.iter()
-        .flat_map(|r| r.iter())
-        .map(|c| match split_est_se(c) {
-            Some(stacked) => stacked
-                .split(STACK_MARK)
-                .flat_map(|line| line.split_whitespace())
-                .map(longest_segment)
-                .reduce(f64::max)
-                .unwrap_or(0.0),
-            None => c
-                .split_whitespace()
-                .map(longest_segment)
-                .reduce(f64::max)
-                .unwrap_or(0.0),
+        .enumerate()
+        .flat_map(|(i, r)| r.iter().map(move |c| (i, c)))
+        .map(|(i, c)| {
+            row_weight(i)
+                * match split_est_se(c) {
+                    Some(stacked) => stacked
+                        .split(STACK_MARK)
+                        .flat_map(|line| line.split_whitespace())
+                        .map(longest_segment)
+                        .reduce(f64::max)
+                        .unwrap_or(0.0),
+                    None => c
+                        .split_whitespace()
+                        .map(longest_segment)
+                        .reduce(f64::max)
+                        .unwrap_or(0.0),
+                }
         })
         .reduce(f64::max)
         .unwrap_or(0.0)
@@ -675,19 +696,26 @@ pub(crate) fn plan_table(
         return simple(data);
     }
     let raw_worst = worst_token_cm(&data);
-    // Stacking attempt (M7.6): estimate/SE cells break over two
-    // lines like the PLOS originals, halving the longest token.
-    let stacked: Vec<Vec<String>> = data
-        .iter()
-        .map(|r| r.iter().map(|c| split_est_se(c).unwrap_or_else(|| c.clone())).collect())
-        .collect();
-    if stacked != data {
-        data = stacked;
-    }
-    let worst = worst_stacked_cm(&data);
     let page = page_cm.max(1.0);
     let in_flow = in_flow_cm.max(1.0);
     let min_cols = if wide { 2.min(fit.columns.max(1)) } else { 1 };
+    // Stacking attempt (M7.6): estimate/SE cells break over two
+    // lines like the PLOS originals, halving the longest token. Only
+    // when the table does not already set whole at full size in its
+    // declared span — a fitting `135 (86)` must stay on one line.
+    let fits_as_is = choose_shape(fit, ncols, raw_worst, &data, in_flow, page, min_cols)
+        .map(|s| !s.landscape && s.span_cols == min_cols && s.level == TableLevel::Fit)
+        .unwrap_or(false);
+    if !fits_as_is {
+        let stacked: Vec<Vec<String>> = data
+            .iter()
+            .map(|r| r.iter().map(|c| split_est_se(c).unwrap_or_else(|| c.clone())).collect())
+            .collect();
+        if stacked != data {
+            data = stacked;
+        }
+    }
+    let worst = worst_stacked_cm(&data);
     if let Some(shape) = choose_shape(fit, ncols, worst, &data, in_flow, page, min_cols) {
         let promoted = !wide && shape.span_cols > 1;
         let landscape = shape.landscape;
@@ -846,6 +874,17 @@ pub fn table_block(
     } else {
         pos
     };
+    // Last-resort squeeze: when no span or page clears the widest
+    // cell even at `\scriptsize` (the split/over-wide fallback), the
+    // breathing-room padding would only push the overflow further
+    // into the neighbouring column. Drop to a hairline instead.
+    // Only the ladder reaches `Tiny`; an untouched (`Fit`) table keeps
+    // its padding whatever the ruler says.
+    let pad = if level != TableLevel::Tiny || width_fits(worst_stacked_cm(out), shape.span_cm(&fit), n, level) {
+        level.pad_tex()
+    } else {
+        SQUEEZE_PAD_TEX
+    };
     let landscape = shape.landscape;
     if landscape {
         needs.landscape = true;
@@ -949,7 +988,7 @@ pub fn table_block(
         lines.push(level.size_tex().to_string());
         lines.push(format!("\\renewcommand{{\\arraystretch}}{{{:.2}}}", fit.arraystretch.max(1.0)));
         lines.push(format!("\\setlength{{\\extrarowheight}}{{{ROW_AIR_TEX}}}"));
-        lines.push(format!("\\setlength{{\\tabcolsep}}{{{}}}", level.pad_tex()));
+        lines.push(format!("\\setlength{{\\tabcolsep}}{{{pad}}}"));
         lines.push(format!("\\begin{{tabularx}}{{{w}}}{{{}}}", spec.unwrap_or(&"X".repeat(n))));
         lines.push("\\hline".to_string());
         let mut first = true;
@@ -1242,11 +1281,33 @@ mod tests {
         assert!((worst_token_cm(&rows) - 2.064).abs() < 1e-9, "got {}", worst_token_cm(&rows));
         // Long single words bind: `globalization` (13) overflows a
         // 13-col share whole — measured, not discounted.
-        let rows = vec![vec!["globalization".to_string()]];
+        let rows = vec![vec!["x".to_string()], vec!["globalization".to_string()]];
         assert!((worst_token_cm(&rows) - 13.0 * 0.16).abs() < 1e-9, "got {}", worst_token_cm(&rows));
         // Math folds: `$\\rho$` counts one glyph, not seven chars.
-        let rows = vec![vec!["$\\rho$".to_string()]];
+        let rows = vec![vec![String::new()], vec!["$\\rho$".to_string()]];
         assert!((worst_token_cm(&rows) - 0.16).abs() < 1e-9, "got {}", worst_token_cm(&rows));
+    }
+
+    #[test]
+    fn header_row_measures_bold() {
+        // The header is set `\textbf`: the same word binds wider there.
+        let head = vec![vec!["Thicknesses".to_string()]];
+        let body = vec![vec!["x".to_string()], vec!["Thicknesses".to_string()]];
+        assert!((worst_token_cm(&head) - worst_token_cm(&body) * BOLD_FACTOR).abs() < 1e-9);
+        assert!((worst_stacked_cm(&head) - worst_stacked_cm(&body) * BOLD_FACTOR).abs() < 1e-9);
+    }
+
+    #[test]
+    fn fitting_table_does_not_stack() {
+        // `135 (86)` in a wide 4-column table sets whole at full
+        // size: stacking it over two lines would only cost height.
+        let fit = TableFit { columns: 2, ..TableFit::default() };
+        let data = vec![
+            vec!["".into(), "A".into(), "B".into(), "p".into()],
+            vec!["Female (N, %)".into(), "135 (86)".into(), "103 (71)".into(), ".001".into()],
+        ];
+        let plan = plan_table(&fit, true, 4, data, false, 20.0, 20.0, true);
+        assert!(plan.data.iter().flatten().all(|c| !c.contains(STACK_MARK)), "{:?}", plan.data);
     }
 
     // ── padding: small, fixed breathing room ──────────────────────
