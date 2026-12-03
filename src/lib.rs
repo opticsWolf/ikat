@@ -21,13 +21,16 @@ mod esc;
 mod mathwidth;
 mod md_spike;
 mod mermaid;
+mod model;
 mod notes;
 mod plot;
 mod layout;
 mod preset;
 mod sequence;
+mod skills;
 mod state;
 mod table;
+mod templates;
 mod unicode;
 #[cfg(all(feature = "tectonic", target_os = "linux"))]
 mod tectonic;
@@ -184,19 +187,20 @@ fn parse_config(src: &str) -> PyResult<std::collections::HashMap<String, String>
     Ok(m)
 }
 
-/// Full document build: Markdown + ikat.toml + spec JSON → result JSON.
-///
-/// `spec_json` carries diagrams/plots/table captions, thanks, author,
-/// bibliography name, graphicspaths, and the validated `.bib` keyset.
-/// Returns `{"title","body","tex","n_diagrams","n_tables"}`.
+/// Full document build: Markdown + ikat.toml + a `BuildSpec` → a
+/// `BuildResult`. This is the only document entry point: the spec is the
+/// `#[pyclass]` model itself, so there is no second schema to keep in
+/// step.
 #[cfg(feature = "python")]
 #[pyfunction]
-fn build_document(md_text: &str, toml_src: &str, spec_json: &str) -> PyResult<String> {
-    let spec: doc::BuildSpec = serde_json::from_str(spec_json)
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("spec: {e}")))?;
-    let r = doc::build_document(md_text, toml_src, &spec).map_err(verr)?;
-    serde_json::to_string(&r)
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+fn build_document(
+    py: Python<'_>,
+    md_text: &str,
+    toml_src: &str,
+    spec: &model::BuildSpec,
+) -> PyResult<Py<model::BuildResult>> {
+    let r = doc::build_document(md_text, toml_src, spec).map_err(verr)?;
+    Py::new(py, r)
 }
 
 /// Auto-layout (M7.1): measure every floatable fence in `md_text`
@@ -294,6 +298,98 @@ fn compile_tectonic_pdf(tex: &str) -> PyResult<Vec<u8>> {
     crate::tectonic::compile_tectonic(tex).map_err(pyo3::exceptions::PyRuntimeError::new_err)
 }
 
+/// Shipped preamble heads (`arxiv`, `acm-sigconf`, …), sorted.
+/// `template_dir` (the `--template-dir` / `template_dir=` override) adds
+/// whatever `*-head.tex` files it holds; the embedded nine stay listed.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (template_dir=None))]
+fn list_templates(template_dir: Option<String>) -> Vec<String> {
+    templates::list_templates(template_dir.as_deref().map(std::path::Path::new))
+}
+
+/// Shipped whole-document skeletons (`skeleton-plain`), sorted.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (template_dir=None))]
+fn list_skeletons(template_dir: Option<String>) -> Vec<String> {
+    templates::list_skeletons(template_dir.as_deref().map(std::path::Path::new))
+}
+
+/// Path of one shipped head or skeleton: the override directory when it
+/// has the file, the materialised embedded copy otherwise. `None` means
+/// "no such template" — the Python layer formats that error, because the
+/// available-names list is a Python-shaped message.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (name, template_dir=None))]
+fn template_path(name: &str, template_dir: Option<String>) -> Option<String> {
+    templates::template_path(name, template_dir.as_deref()).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Write every embedded template into `dir` and return the file paths
+/// (idempotent; existing identical files are left alone).
+#[cfg(feature = "python")]
+#[pyfunction]
+fn template_materialise(dir: &str) -> PyResult<Vec<String>> {
+    let files = templates::materialise(std::path::Path::new(dir)).map_err(|e| {
+        pyo3::exceptions::PyOSError::new_err(format!("template_materialise({dir}): {e}"))
+    })?;
+    Ok(files
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect())
+}
+
+/// Every per-template preset: `{name: {"bib_style": …, "toml": …}}`.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn template_presets() -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> {
+    templates::PRESETS
+        .iter()
+        .map(|(name, style, toml)| {
+            let mut entry = std::collections::BTreeMap::new();
+            entry.insert("bib_style".to_string(), (*style).to_string());
+            entry.insert("toml".to_string(), (*toml).to_string());
+            ((*name).to_string(), entry)
+        })
+        .collect()
+}
+
+/// Companion settings for one template, or `None` for an unknown name.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn template_preset(name: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    templates::preset(name).map(|(style, toml)| {
+        let mut entry = std::collections::BTreeMap::new();
+        entry.insert("bib_style".to_string(), style.to_string());
+        entry.insert("toml".to_string(), toml.to_string());
+        entry
+    })
+}
+
+/// Names of the bundled skill packs, in CLI/resource order.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn skill_names() -> Vec<String> {
+    skills::skill_names()
+}
+
+/// One bundled `SKILL.md` verbatim (LF endings), or `KeyError` naming the
+/// packs that exist.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn skill_text(name: &str) -> PyResult<String> {
+    skills::skill_text(name).map_err(pyo3::exceptions::PyKeyError::new_err)
+}
+
+/// The frontmatter trigger description for one skill.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn skill_description(name: &str) -> PyResult<String> {
+    skills::skill_description(name).map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
 /// ikat core (Rust): mermaid→TikZ, data→pgfplots, document config.
 #[cfg(feature = "python")]
 #[pymodule]
@@ -301,6 +397,12 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Version lives in Cargo.toml only: the Python package and the
     // registry read it from here instead of restating it.
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    // The document data model (R2): BuildSpec and friends are pyclasses
+    // defined in Rust; `python/ikat/` re-exports them.
+    m.add_class::<model::BuildSpec>()?;
+    m.add_class::<model::BuildResult>()?;
+    m.add_class::<model::DiagramEntry>()?;
+    m.add_class::<model::LocalFigure>()?;
     m.add_function(wrap_pyfunction!(flowchart_to_tikz, m)?)?;
     m.add_function(wrap_pyfunction!(barchart_to_tikz, m)?)?;
     m.add_function(wrap_pyfunction!(lineplot_to_tikz, m)?)?;
@@ -317,6 +419,15 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(document_class, m)?)?;
     m.add_function(wrap_pyfunction!(package_needs, m)?)?;
     m.add_function(wrap_pyfunction!(suggest_layout, m)?)?;
+    m.add_function(wrap_pyfunction!(list_templates, m)?)?;
+    m.add_function(wrap_pyfunction!(list_skeletons, m)?)?;
+    m.add_function(wrap_pyfunction!(template_path, m)?)?;
+    m.add_function(wrap_pyfunction!(template_materialise, m)?)?;
+    m.add_function(wrap_pyfunction!(template_presets, m)?)?;
+    m.add_function(wrap_pyfunction!(template_preset, m)?)?;
+    m.add_function(wrap_pyfunction!(skill_names, m)?)?;
+    m.add_function(wrap_pyfunction!(skill_text, m)?)?;
+    m.add_function(wrap_pyfunction!(skill_description, m)?)?;
     #[cfg(all(feature = "tectonic", target_os = "linux"))]
     m.add_function(wrap_pyfunction!(compile_tectonic_pdf, m)?)?;
     Ok(())

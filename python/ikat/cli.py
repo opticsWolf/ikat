@@ -6,8 +6,9 @@
     ikat weave MD [--toml T] [--spec S.json] [--bib R.bib]   # .tex to stdout
     ikat layout MD [--toml T] [--spec S.json] [--json] [--apply]
     ikat check FILE.tex [--install] [--verbose]   # missing TeX packages
-    ikat templates | ikat template NAME [--show-preset]
-    ikat skeletons | ikat skeleton NAME
+    ikat templates [--template-dir DIR] | ikat template NAME [--show-preset]
+                    [--template-dir DIR]
+    ikat skeletons [--template-dir DIR] | ikat skeleton NAME [--template-dir DIR]
     ikat flowchart [FILE|-]                       # mermaid -> tikzpicture
     ikat barchart [FILE|-] [--preset P] [--legend WORD] [--width W]
     ikat lineplot [FILE|-] [--preset P] [--legend WORD] [--width W]
@@ -74,9 +75,14 @@ def _apply_authors(spec, a: argparse.Namespace) -> None:
     """`--author` / `--affiliation` / `--author-affil` accumulate onto
     the spec's front-matter lists (M7.10). Marks are 1-based and
     human-shaped: `--author-affil 1:1,2` marks author 1 with
-    affiliations 1 and 2; association may also live in `--spec`."""
-    spec.authors.extend(a.author or [])
-    spec.affiliations.extend(a.affiliation or [])
+    affiliations 1 and 2; association may also live in `--spec`.
+
+    Assignment, not list mutation: `BuildSpec` is a `#[pyclass]` now, so
+    `spec.authors` reads back a copy of the Rust vector.
+    """
+    authors = [*spec.authors, *(a.author or [])]
+    affiliations = [*spec.affiliations, *(a.affiliation or [])]
+    affils = [list(marks) for marks in spec.author_affils]
     for pair in a.author_affil or []:
         try:
             head, tail = pair.split(":", 1)
@@ -88,11 +94,14 @@ def _apply_authors(spec, a: argparse.Namespace) -> None:
             ) from None
         if author_i < 0:
             raise ValueError(f"--author-affil author number must be >= 1, got {pair!r}")
-        while len(spec.author_affils) <= author_i:
-            spec.author_affils.append([])
-        spec.author_affils[author_i].extend(marks)
+        while len(affils) <= author_i:
+            affils.append([])
+        affils[author_i].extend(marks)
     if a.authors_max < 0:
         raise ValueError(f"--authors-max must be >= 0, got {a.authors_max}")
+    spec.authors = authors
+    spec.affiliations = affiliations
+    spec.author_affils = affils
     spec.authors_max = a.authors_max
 
 
@@ -227,7 +236,7 @@ def cmd_check(a: argparse.Namespace) -> int:
 def cmd_templates(a: argparse.Namespace) -> int:
     from ikat import list_templates
 
-    for name in list_templates():
+    for name in list_templates(a.template_dir):
         print(name)
     return 0
 
@@ -236,7 +245,7 @@ def cmd_template(a: argparse.Namespace) -> int:
     from ikat import template_path, template_preset
 
     try:
-        p = template_path(a.name)
+        p = template_path(a.name, a.template_dir)
     except FileNotFoundError as e:
         print(e, file=sys.stderr)
         return 1
@@ -385,7 +394,7 @@ def cmd_standalone(a: argparse.Namespace) -> int:
 def cmd_skeletons(a: argparse.Namespace) -> int:
     from ikat import list_skeletons
 
-    for name in list_skeletons():
+    for name in list_skeletons(a.template_dir):
         print(name)
     return 0
 
@@ -394,7 +403,7 @@ def cmd_skeleton(a: argparse.Namespace) -> int:
     from ikat import template_path
 
     try:
-        p = template_path(a.name)
+        p = template_path(a.name, a.template_dir)
     except FileNotFoundError as e:
         print(e, file=sys.stderr)
         return 1
@@ -403,6 +412,18 @@ def cmd_skeleton(a: argparse.Namespace) -> int:
         return 1
     sys.stdout.write(p.read_text(encoding="utf-8"))
     return 0
+
+
+def _add_template_dir(parser: argparse.ArgumentParser) -> None:
+    """`--template-dir DIR`: read heads/skeletons from DIR first.
+
+    The core's lookup order is this argument, then `IKAT_TEMPLATE_DIR`,
+    then the embedded copies (per name: one overridden head does not
+    hide the rest).
+    """
+    parser.add_argument("--template-dir", default=None, metavar="DIR",
+                        help="read heads/skeletons from DIR first (then "
+                             "$IKAT_TEMPLATE_DIR, then the embedded copies)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -461,11 +482,13 @@ def build_parser() -> argparse.ArgumentParser:
     c.set_defaults(func=cmd_check)
 
     t = sub.add_parser("templates", help="list shipped preamble heads")
+    _add_template_dir(t)
     t.set_defaults(func=cmd_templates)
 
     g = sub.add_parser("template", help="print a shipped preamble head")
     g.add_argument("name")
     g.add_argument("--show-preset", action="store_true")
+    _add_template_dir(g)
     g.set_defaults(func=cmd_template)
 
     f = sub.add_parser("flowchart", help="mermaid flowchart -> tikzpicture on stdout")
@@ -504,10 +527,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_standalone)
 
     k = sub.add_parser("skeletons", help="list shipped skeleton documents")
+    _add_template_dir(k)
     k.set_defaults(func=cmd_skeletons)
 
     n = sub.add_parser("skeleton", help="print a shipped skeleton document")
     n.add_argument("name")
+    _add_template_dir(n)
     n.set_defaults(func=cmd_skeleton)
 
     k = sub.add_parser("skills", help="Bundled agent skill packs (list/show/install)")

@@ -2,7 +2,6 @@
 //! paragraphs, abstract, appendix, preamble. Byte-parity with the
 //! paper build's `convert()` + `main()` is the contract.
 
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 use crate::config::{CaptionPos, Config, FloatNeeds, Pos, Span};
@@ -13,143 +12,10 @@ use crate::md::MdKind;
 use crate::mermaid::flowchart_to_tikz_impl;
 use crate::table::{table_block, TableFit};
 
-/// One mermaid fence, in source order.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DiagramEntry {
-    pub key: String,
-    pub caption: String,
-    #[serde(default = "default_mode")]
-    pub mode: String,
-    #[serde(default = "default_prefix")]
-    pub path_prefix: String,
-}
-
-fn default_mode() -> String {
-    "precompiled".to_string()
-}
-fn default_prefix() -> String {
-    "figs/tikz/".to_string()
-}
-
-/// Everything document-specific that ikat.toml doesn't cover.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BuildSpec {
-    #[serde(default)]
-    pub diagrams: Vec<DiagramEntry>,
-    #[serde(default)]
-    pub plots: Vec<(String, String)>,
-    /// Per-plot `{k=v}` attrs by plot key (serde default: none).
-    #[serde(default)]
-    pub plot_attrs: HashMap<String, String>,
-    #[serde(default = "default_plot_dir")]
-    pub plot_dir: String,
-    #[serde(default)]
-    pub table_captions: Vec<String>,
-    #[serde(default)]
-    pub table_specs: HashMap<String, String>,
-    #[serde(default)]
-    pub plot_insert_before: String,
-    #[serde(default)]
-    pub title_thanks: String,
-    #[serde(default = "default_author")]
-    pub author: String,
-    /// Full author display names in order; non-empty replaces the
-    /// legacy scalar `author` in the front matter (M7.10).
-    #[serde(default)]
-    pub authors: Vec<String>,
-    /// Institutes in display order; 1-based rendered marks index
-    /// into this list.
-    #[serde(default)]
-    pub affiliations: Vec<String>,
-    /// `author_affils[i]` = 0-based affiliation indices for author
-    /// `i`; shorter than `authors` = trailing authors unmarked.
-    #[serde(default)]
-    pub author_affils: Vec<Vec<i64>>,
-    /// Opt-in collapse (M7.10b): when > 0 and the author list is
-    /// longer, compose the first `authors_max` names + ", et al."
-    /// (IEEE style). 0 = never collapse; full list always honest.
-    #[serde(default)]
-    pub authors_max: i64,
-    #[serde(default = "default_bib")]
-    pub bib_name: String,
-    #[serde(default = "default_paths")]
-    pub graphicspaths: Vec<String>,
-    #[serde(default)]
-    pub bib_keys: HashSet<String>,
-    /// Literal `.tex` head replacing the generated preamble (file
-    /// *content* of `[template] preamble_file`; empty = none).
-    #[serde(default)]
-    pub preamble_override: String,
-    /// Whole-document skeleton (file *content* of `[template]`
-    /// `skeleton`); mutually exclusive with `preamble_override`.
-    /// Empty = level 0/1 path.
-    #[serde(default)]
-    pub skeleton: String,
-    /// Extra preamble lines, appended just before `\begin{document}`.
-    #[serde(default)]
-    pub preamble_append: Vec<String>,
-    /// `\bibliographystyle` name (publisher templates override it).
-    #[serde(default = "default_bibstyle")]
-    pub bib_style: String,
-    /// Host-verified local figures (0.13.4): the Python layer — the
-    /// only layer that sees paths — resolves `![alt](target)` against
-    /// the manuscript dir, checks existence + format, and records one
-    /// entry per target. The core never touches the filesystem; it
-    /// trusts these entries the way it trusts registry figures.
-    #[serde(default)]
-    pub local_figures: Vec<LocalFigure>,
-}
-
-/// One host-verified local figure candidate (0.13.4).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LocalFigure {
-    /// Raw `(...)` target as written (match key, fragment included).
-    #[serde(default)]
-    pub target: String,
-    /// Resolved path to embed (absolute or graphicspath-relative).
-    #[serde(default)]
-    pub path: String,
-    /// `#page=N` fragment (0 = none; explicit user intent).
-    #[serde(default)]
-    pub page: i64,
-    /// Host verdict: embed as a float, or leave for alt-text.
-    #[serde(default)]
-    pub embed: bool,
-    /// Human reason when `embed` is false (noted verbatim once).
-    #[serde(default)]
-    pub note: String,
-}
-
-fn default_plot_dir() -> String {
-    "figs/".to_string()
-}
-fn default_author() -> String {
-    "opticsWolf".to_string()
-}
-fn default_bibstyle() -> String {
-    "IEEEtran".to_string()
-}
-fn default_bib() -> String {
-    "refs-paper".to_string()
-}
-fn default_paths() -> Vec<String> {
-    ["./", "figs/", "figs/tikz/"].iter().map(|s| s.to_string()).collect()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BuildResult {
-    pub title: String,
-    pub body: String,
-    pub tex: String,
-    pub n_diagrams: usize,
-    pub n_tables: usize,
-    /// Weave-time figure auto-adaptations, in fence order (empty
-    /// when the manuscript needed nothing or `[layout] auto_adapt
-    /// = false`). Notes describe bytes already emitted — reporting
-    /// never changes the `.tex`; the CLI prints these to stderr.
-    #[serde(default)]
-    pub notes: Vec<String>,
-}
+/// The data model lives in `crate::model` — one serde schema with a
+/// `#[pyclass]` face — and is re-exported here so the weaving code keeps
+/// its short `doc::BuildSpec` paths.
+pub use crate::model::{BuildResult, BuildSpec, LocalFigure};
 
 /// Render a validated width against a span width: fractions scale
 /// it (`0.8` of `\columnwidth`), anything else passes through.
@@ -1779,6 +1645,7 @@ pub fn build_document(md_text: &str, toml_src: &str, spec: &BuildSpec) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DiagramEntry;
 
     fn spec() -> BuildSpec {
         BuildSpec {
@@ -1788,26 +1655,10 @@ mod tests {
                 mode: "inline".into(),
                 path_prefix: "figs/tikz/".into(),
             }],
-            plots: vec![],
-            plot_attrs: HashMap::new(),
-            plot_dir: "figs/".into(),
             table_captions: vec!["T.".into()],
-            table_specs: HashMap::new(),
-            plot_insert_before: String::new(),
             title_thanks: "th".into(),
-            author: "opticsWolf".into(),
-            authors: vec![],
-            affiliations: vec![],
-            author_affils: vec![],
-            authors_max: 0,
-            bib_name: "refs-paper".into(),
             graphicspaths: vec!["./".into()],
-            bib_keys: HashSet::new(),
-            preamble_override: String::new(),
-            preamble_append: Vec::new(),
-            skeleton: String::new(),
-            bib_style: "IEEEtran".to_string(),
-            local_figures: vec![],
+            ..BuildSpec::default()
         }
     }
 

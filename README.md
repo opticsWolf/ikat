@@ -115,10 +115,11 @@ ikat/
                   preset.py (chart preset files), standalone.py
                   (single-fence figures), registry.py (one source
                   of truth for CLI/MCP/API tools + the skill
-                  installer), templates/ (9 heads + skeleton-plain),
-                  skills/ (Agent Skills: ikat guide, ikat-api,
-                  ikat-cli, ikat-mcp — bundled in the wheel, served
-                  as MCP resources)
+                  installer), skills/ (Agent Skills: ikat guide,
+                  ikat-api, ikat-cli, ikat-mcp — bundled in the wheel,
+                  served as MCP resources)
+  templates/      9 preamble heads + skeleton-plain, embedded in
+                  the binary with include_str! (src/templates.rs)
   tests/          pytest suite incl. the surface drift tests
                   (commands/flags/tools/skills pinned to the code)
   docs/           ARCHITECTURE.md, QUICKREF.md, ROADMAP.md,
@@ -278,7 +279,7 @@ preamble_append = ["\\usepackage{natbib}"]  # extra lines before \\begin{documen
 
 ### Shipped library
 
-Nine starting heads in `ikat/templates/` (each documents its
+Nine starting heads in `templates/` (each documents its
 companion config). Tokens `{{{title}}}`, `{{{author}}}` and
 `{{{thanks}}}` fill from the manuscript H1 + spec author/thanks;
 an emptied `\\thanks{}` is dropped (it kills IEEEtran titles).
