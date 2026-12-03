@@ -54,7 +54,12 @@ and `examples/headsproof.py` stay as they were.
   clean-venv install materialises them on first use.
 - **`--template-dir DIR`** on `ikat templates`, `ikat template`,
   `ikat skeletons` and `ikat skeleton` (argparse for now), documented
-  in the `ikat-cli` skill so the flag drift test keeps passing.
+  in the `ikat-cli` skill so the flag drift test keeps passing. The
+  flag is the owner decision in `PORT-TO-RUST.md` §9.4, so
+  `tests/fixtures/port/cli_help.txt` was regenerated as part of this
+  stage: the diff is the four usage lines, the new option's help text
+  and the `-h` column rewrap, nothing else. The other ten R0 fixtures
+  are untouched; `generate.py --check` reports them `ok`.
 - **Skills are embedded** (new `src/skills.rs`): the four `SKILL.md`
   packs are `include_str!`-embedded, and the frontmatter parser plus
   `skill_text`/`skill_description` live in Rust. `python/ikat/skills/`
@@ -67,7 +72,7 @@ and `examples/headsproof.py` stay as they were.
   key validation, entry-key errors, template lookup order
   (arg > env > embedded), materialise idempotence, and skill
   frontmatter (fences, block scalars, quotes, rotten packs).
-  `cargo test` 294 passed / 1 ignored, `pytest` 170 passed / 3 skipped.
+  `cargo test` 294 passed / 1 ignored, `pytest` 171 passed / 3 skipped.
 
 ## v0.14.0 — R0: port oracle and optional pyo3
 

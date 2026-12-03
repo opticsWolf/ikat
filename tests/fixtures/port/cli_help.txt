@@ -107,20 +107,24 @@ options:
   --verbose
 
 === ikat templates --help
-usage: ikat templates [-h]
+usage: ikat templates [-h] [--template-dir DIR]
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help          show this help message and exit
+  --template-dir DIR  read heads/skeletons from DIR first (then
+                      $IKAT_TEMPLATE_DIR, then the embedded copies)
 
 === ikat template --help
-usage: ikat template [-h] [--show-preset] name
+usage: ikat template [-h] [--show-preset] [--template-dir DIR] name
 
 positional arguments:
   name
 
 options:
-  -h, --help     show this help message and exit
+  -h, --help          show this help message and exit
   --show-preset
+  --template-dir DIR  read heads/skeletons from DIR first (then
+                      $IKAT_TEMPLATE_DIR, then the embedded copies)
 
 === ikat flowchart --help
 usage: ikat flowchart [-h] file
@@ -169,19 +173,23 @@ options:
   --engine ENGINE  pdflatex (default), tectonic, or texres
 
 === ikat skeletons --help
-usage: ikat skeletons [-h]
+usage: ikat skeletons [-h] [--template-dir DIR]
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help          show this help message and exit
+  --template-dir DIR  read heads/skeletons from DIR first (then
+                      $IKAT_TEMPLATE_DIR, then the embedded copies)
 
 === ikat skeleton --help
-usage: ikat skeleton [-h] name
+usage: ikat skeleton [-h] [--template-dir DIR] name
 
 positional arguments:
   name
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help          show this help message and exit
+  --template-dir DIR  read heads/skeletons from DIR first (then
+                      $IKAT_TEMPLATE_DIR, then the embedded copies)
 
 === ikat skills --help
 usage: ikat skills [-h] {list,show,install} ...
