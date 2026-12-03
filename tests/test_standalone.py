@@ -58,19 +58,19 @@ def test_cli_end_to_end_pdf(tmp_path, capsys):
     assert "pdf:" in capsys.readouterr().out
 
 
-def test_engine_passthrough(monkeypatch, tmp_path):
-    import ikat.compile as comp
-    import ikat.standalone as st
+def test_engine_passthrough(tmp_path, monkeypatch):
+    # Stage R3: `engine=` reaches the Rust ladder, so the seam is a fake
+    # `tectonic` on PATH that leaves the PDF the engine would leave.
+    from fake_tex import install_fake, on_path
 
-    seen = {}
-
-    def fake_compile(workdir, main_tex, engine="pdflatex"):
-        seen["engine"] = engine
-        return workdir / "fig.pdf"
-
-    monkeypatch.setattr(comp, "compile_pdf", fake_compile)
-    st.compile_standalone(fence_to_tikz("mermaid", FLOW), tmp_path, engine="tectonic")
-    assert seen["engine"] == "tectonic"
+    bindir = tmp_path / "bin"
+    install_fake(bindir, "tectonic",
+                 'open("fig-tectonic.pdf", "wb").write(b"%PDF-1.4\\n")\n')
+    on_path(monkeypatch, bindir)
+    monkeypatch.delenv("TECTONIC_EXE", raising=False)
+    pdf = compile_standalone(fence_to_tikz("mermaid", FLOW), tmp_path, engine="tectonic")
+    assert pdf == tmp_path / "fig-tectonic.pdf"
+    assert pdf.is_file()
 
 
 @needs_mcp

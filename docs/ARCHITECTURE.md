@@ -35,18 +35,25 @@ mini.md + ikat.toml
 - **Rust owns everything computable.** Parsing, layout, numeric
   formatting, and code generation are deterministic byte-level work —
   exactly what Rust is good at, and exactly what must never differ
-  between runs. Python never post-processes Rust output, only embeds it.
+  between runs. Python never post-processes Rust output, only embeds
+  it: an engine that needs different bytes (`tectonic` drops
+  `\usepackage[utf8]{inputenc}`) gets a Rust variant
+  (`doc::tex_for_tectonic`), never a Python pass over the `.tex`.
 - **Python owns documents and tools.** Fence extraction, span
-  resolution, float assembly, spec registries, and driving `pdflatex`
-  are glue: thin, readable, replaceable. Strings cross the PyO3
-  boundary; decisions do not — except through `BuildSpec`, the one
-  shared model (see §4).
-- **Rust never touches the filesystem.** Path resolution and
-  verification live on the host side (Python sees the manuscript
-  dir); the core trusts structured, verified entries
-  (`local_figures` the way it trusts registry figures). Existence,
-  format, and page counts are host facts, never core guesses — a
-  missing graphic is a `file:line:` note, never a TeX-log mystery.
+  resolution, float assembly, spec registries, and the data classes
+  callers import are glue: thin, readable, replaceable. Strings cross
+  the PyO3 boundary; decisions do not — except through `BuildSpec`,
+  the one shared model (see §4).
+- **Rust owns the filesystem it was given.** Since stage R3
+  (`docs/PORT-TO-RUST.md`) the core resolves paths (`md`, `toml`,
+  `[template]` files), stats and verifies local figures, counts PDF
+  pages (`flate2`), resolves executables through `PATH`/`PATHEXT` and
+  runs `pdflatex`/`bibtex`/`tlmgr`. The boundary is not "no I/O": it
+  is that every path arrives as an argument, nothing is guessed from
+  ambient state, and the Python layer passes exactly the paths it
+  always did. Existence, format, and page counts are computed once, in
+  the build — a missing graphic is a `file:line:` note, never a
+  TeX-log mystery.
 - **No matplotlib, ever.** Data graphics compile inside the document's
   own TeX run (pgfplots), so figure fonts are document fonts by
   construction. The pipeline cannot produce a font-mismatched figure.
@@ -374,20 +381,26 @@ non-default, so a default document weaves byte-identically before
 and after the feature existed. Non-default values are validated
 at parse time, not at TeX time.
 
-### 3.5 `texenv.rs`, `tectonic.rs`, `md.rs`, `md_spike.rs`
+### 3.5 `texenv.rs`, `compile.rs`, `tectonic.rs`, `md.rs`, `md_spike.rs`
 
 - `texenv.rs`: scans any preamble into `(probe file, tlmgr
   package)` needs — the static half of the texliveonfly trick.
-  The subprocess half lives in Python (`texenv.py`: one
+  Since stage R3 the subprocess half is `compile.rs` too (one
   `kpsewhich` call to probe, one `tlmgr install` to fix).
+- `compile.rs`: the host driver — engine dispatch, the
+  `pdflatex`/`bibtex` ladder, the tectonic and texres cascades, the
+  one PDF-exists check, executable resolution through `PATH` +
+  `PATHEXT` (`tlmgr.bat`), and the 600/120/900 s timeouts.
 - `tectonic.rs`: the optional engine path (cargo feature, off by
   default so wheels stay lean; hardened Phase G — 0.9.0).
-  `tex_for_tectonic` drops the `inputenc` line; empty `bib_name`
+  `doc::tex_for_tectonic` produces the XeTeX variant (no
+  `inputenc` line) as a Rust rendering, never a Python post-pass;
+  empty `bib_name`
   emits no bibliography lines because tectonic auto-runs BibTeX
   and dies on an empty `\bibliography{}`. CI (`tex` job)
   installs the pinned 0.17.0 binary (checksum-verified) and
   builds demo + showcase with `--engine tectonic` under the
-  same undefined-citation gate: `_compile_tectonic` passes
+  same undefined-citation gate: `compile::compile_tectonic` passes
   `--keep-logs` (tectonic otherwise swallows the XeTeX log and
   undefined citations would pass silently — found during G.1
   verification) and the gate greps both engines' `.log` files.
@@ -440,7 +453,7 @@ walks the manuscript exactly the way `convert()` pairs fences
 with registry entries (same subset mapping — compat notes instead
 of subset errors since 0.13.3 — with lines), measures each float, and returns per-fence
 `(span, pos, width)` with a one-line reason carrying numbers.
-`--apply` (Python side) rewrites fence attrs. Since 0.13.2 `convert()` auto-applies span/pos/width to inline diagrams (explicit attrs win, each decision noted), caps picture heights, and expands cluster boxes to fit labels — the showcase paper is byte-identical before/after (baseline test), the frozen paper's only delta is the cap string (proven no-op). Since 0.13.3 the subset is warn-and-render (lists to paragraphs, refdef drops, auto captions, figure/footnote handling, unicode fallbacks — every adaptation noted); only unrepresentable characters still fail. Since 0.13.4 host-verified local figures embed as real floats (caption from alt, `fig:localN` labels, `#page=N` support, height cap); the core still never touches the filesystem.
+`--apply` (Python side) rewrites fence attrs. Since 0.13.2 `convert()` auto-applies span/pos/width to inline diagrams (explicit attrs win, each decision noted), caps picture heights, and expands cluster boxes to fit labels — the showcase paper is byte-identical before/after (baseline test), the frozen paper's only delta is the cap string (proven no-op). Since 0.13.3 the subset is warn-and-render (lists to paragraphs, refdef drops, auto captions, figure/footnote handling, unicode fallbacks — every adaptation noted); only unrepresentable characters still fail. Since 0.13.4 host-verified local figures embed as real floats (caption from alt, `fig:localN` labels, `#page=N` support, height cap); since stage R3 the verification itself (stat, format, PDF page count) is `src/document.rs`.
 
 Measurement sources: diagrams scan their own emitted TikZ
 (`tikz_bbox` over `(x,y)` numerics — node ids and `axis cs:`
@@ -521,24 +534,30 @@ CLI, MCP, and headsproof alike.
 
 ### 4.3 `compile.py`, `texenv.py`, `cli.py`, `mcp_server.py`
 
-- `compile.py`: `compile_pdf(workdir, main, ensure_packages,
-  engine)` drives `pdflatex`+`bibtex` passes, or the tectonic
-  cascade (embedded binding on Linux feature builds, else the
-  binary with `--keep-logs`), or texres (one binary, all passes
-  + BibTeX to convergence), raising `CompileError` with the log
-  tail instead of a return code. `ensure_packages=True` gates
-  the build on the texenv probe (no-op for texres). Deliberately
-  excluded from MCP (workdir-bound, minutes-long) — drive it
-  from the CLI.
+- `compile.py`: since stage R3 a delegation surface, like
+  `pipeline.py`. `compile_pdf(workdir, main, ensure_packages,
+  engine)` is `_core.compile_pdf` (`src/compile.rs`), which drives
+  `pdflatex`+`bibtex` passes, or the tectonic cascade (embedded
+  binding on Linux feature builds, else the binary with
+  `--keep-logs`), or texres (one binary, all passes + BibTeX to
+  convergence), raising with the log tail instead of a return
+  code. `ensure_packages=True` gates the build on the texenv
+  probe (no-op for texres). The module keeps `CompileError` (a
+  `RuntimeError` until R6, re-raised from the core's
+  `CompileFailed` marker) and `tex_for_tectonic` (a delegation).
+  Deliberately excluded from MCP (workdir-bound, minutes-long) —
+  drive it from the CLI.
 - `texenv.py`: `check` (report) / `ensure` (install + re-probe)
-  around the Rust scan; failure carries the manual texmf-install
-  recipe and the MiKTeX Portable fallback.
-- `standalone.py`: `fence_to_tikz` (`mermaid`|`chart`) and
-  `wrap_standalone` (minimal `[tikz,border=5pt]{standalone}` plus
-  the `tex_requirements` set `doc.rs` already computes) are
-  delegations into `src/standalone.rs`; `compile_standalone`
-  (writes `fig.tex`, drives `compile_pdf`) is still host I/O here
-  until stage R3. MCP gets the source only (`standalone_figure`),
+  are delegations into `src/compile.rs`, which owns the one
+  `kpsewhich` probe and the one `tlmgr install`; failure carries
+  the manual texmf-install recipe and the MiKTeX Portable
+  fallback.
+- `standalone.py`: `fence_to_tikz` (`mermaid`|`chart`, the chart
+  body may be a preset path), `wrap_standalone` (minimal
+  `[tikz,border=5pt]{standalone}` plus the `tex_requirements` set
+  `doc.rs` already computes) and `compile_standalone` (mkdir,
+  write `fig.tex`, drive `compile_pdf`) are all `_core` calls
+  since stage R3. MCP gets the source only (`standalone_figure`),
   never the binary.
 - `cli.py`: fifteen subcommands (`build weave layout check templates
   template skeletons skeleton flowchart barchart lineplot

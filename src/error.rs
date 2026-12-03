@@ -121,6 +121,14 @@ pub fn py_repr(s: &str) -> String {
     out
 }
 
+/// Python's `repr()` for a list of strings: `['a', 'b']`. Compile
+/// reports interpolate lists into their messages, so the boundary needs
+/// the same rendering.
+pub fn py_list(items: &[String]) -> String {
+    let body: Vec<String> = items.iter().map(|item| py_repr(item)).collect();
+    format!("[{}]", body.join(", "))
+}
+
 /// Error kinds whose lines are head-file-relative (the template or
 /// skeleton text), not manuscript-relative. For these the head path
 /// is the honest attribution; everything else gets the md path.

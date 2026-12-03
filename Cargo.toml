@@ -18,6 +18,9 @@ crate-type = ["cdylib", "rlib"]
 # Optional since R0: the pure-Rust crate (and `cargo test`) never links
 # PyO3; the `python` feature turns on the extension-module build.
 pyo3 = { version = "0.29", optional = true }
+# PDF page counting (stage R3): `document._pdf_page_count` inflated
+# streams with the stdlib `zlib`; `flate2` is the same job in Rust.
+flate2 = "1"
 # Block splitter since E.1 (M5.4): 0.13.x pinned — parser version
 # bumps are their own commits with a golden re-run.
 pulldown-cmark = "0.13"

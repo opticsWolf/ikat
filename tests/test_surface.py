@@ -55,10 +55,12 @@ def test_build_with_toml_and_spec(tmp_path):
 
 
 def test_check_reports_and_fails(tmp_path, capsys, monkeypatch):
-    from ikat import texenv
+    from fake_tex import only_path
     tex = tmp_path / "d.tex"
     tex.write_text("\\documentclass{article}\\usepackage{pgfplots}\n", encoding="utf-8")
-    monkeypatch.setattr(texenv.shutil, "which", lambda _: None)
+    # No kpsewhich on PATH (stage R3: the probe is Rust, so the seam is
+    # the disk, not `shutil.which`): every need is unprobed = failure.
+    only_path(monkeypatch, tmp_path / "empty")
     assert cli_main(["check", str(tex)]) == 1
     rep = json.loads(capsys.readouterr().out)
     assert rep["unprobed"] == ["pgfplots.sty", "article.cls"]

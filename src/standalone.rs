@@ -9,20 +9,20 @@
 //! TikZ pair; pgfplots is added when the body has an `axis`.
 //!
 //! `compile_standalone` (mkdir + write + compile) is host file I/O and
-//! stays in `python/ikat/standalone.py` until stage R3.
+//! moved here in stage R3 with the rest of the compiler driver.
 
 /// Render one fence body by language: `mermaid` or `chart` (preset
-/// JSON).
+/// JSON, or a path to a preset file).
 ///
-/// A `chart` body is JSON *source*; reading a preset from a path is
-/// `preset.load_preset`'s host-side job (stage R3 territory), and no
-/// test, example or fixture uses a path as a fence body.
+/// R1 dropped the path branch by mistake: `preset.load_preset` reads a
+/// body that names an existing file, and a `chart` fence has always
+/// taken the same input. `preset::load_preset` owns that rule, so this
+/// is one call, not a second copy.
 pub fn fence_to_tikz(lang: &str, body: &str) -> Result<String, String> {
     match lang {
         "mermaid" => crate::mermaid::flowchart_to_tikz(body, 1)
             .map_err(|e| format!("mermaid fence: {e}")),
-        "chart" => crate::preset::preset_to_tikz(body)
-            .map_err(|e| format!("chart fence: preset <preset>: {e}")),
+        "chart" => crate::preset::load_preset(body).map_err(|e| format!("chart fence: {e}")),
         _ => Err(format!(
             "standalone needs a mermaid|chart fence, got {}",
             crate::error::py_repr(lang)
@@ -48,6 +48,24 @@ pub fn wrap_standalone(tikz_src: &str) -> Result<String, String> {
     lines.push(tikz_src.trim_end().to_string());
     lines.push("\\end{document}".to_string());
     Ok(lines.join("\n"))
+}
+
+/// Write `fig.tex` in `workdir`, compile it, return the PDF path.
+///
+/// Moved here from `python/ikat/standalone.py` in stage R3: the mkdir,
+/// the write and the compile are host I/O.
+pub fn compile_standalone(
+    tikz_src: &str,
+    workdir: &std::path::Path,
+    engine: &str,
+) -> Result<std::path::PathBuf, crate::document::HostError> {
+    std::fs::create_dir_all(workdir)
+        .map_err(|e| crate::document::HostError::io(&e, workdir))?;
+    let tex = wrap_standalone(tikz_src).map_err(crate::document::HostError::Value)?;
+    let path = workdir.join("fig.tex");
+    std::fs::write(&path, tex).map_err(|e| crate::document::HostError::io(&e, &path))?;
+    crate::compile::compile_pdf(workdir, "fig.tex", false, engine)
+        .map_err(crate::document::HostError::from)
 }
 
 #[cfg(test)]

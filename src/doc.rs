@@ -1340,6 +1340,29 @@ pub fn convert(
     Ok((title, out.join("\n"), diagram_idx, table_idx, needs, notes))
 }
 
+/// The Tectonic/XeTeX variant of a woven document: the same bytes with
+/// `\usepackage[utf8]{inputenc}` dropped, because XeTeX is UTF-8 native
+/// and errors on it.
+///
+/// This used to be `compile.py`'s `tex_for_tectonic` — a Python post-pass
+/// over Rust output, the one thing `docs/ARCHITECTURE.md:37` forbids.
+/// The rule lives next to the line it removes (see the generated
+/// preamble below), and `src/compile.rs` only asks for the variant.
+pub fn tex_for_tectonic(tex: &str) -> String {
+    let mut out = String::with_capacity(tex.len() + 1);
+    for line in tex.lines() {
+        if line.contains("\\usepackage[utf8]{inputenc}") {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
 pub fn build_document(md_text: &str, toml_src: &str, spec: &BuildSpec) -> Result<BuildResult, crate::error::Error> {
     let cfg = Config::from_toml(toml_src).map_err(|e| crate::error::Error::data(e, String::new()))?;
     let lines: Vec<String> = md_text.lines().map(|l| l.to_string()).collect();

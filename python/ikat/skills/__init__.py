@@ -1,13 +1,13 @@
 """Agent skill packs bundled with ikat (ikat, ikat-api, ikat-cli, ikat-mcp).
 
-The SKILL.md text and its frontmatter parsing live in Rust
-(`src/skills.rs`, embedded with `include_str!`); this module keeps the
-filesystem side — where the packs install, and the copy itself — until
-stage R3. `mcp_server` serves each pack as a `skill://ikat*` resource, so
-an MCP-only host can read the guides without a repo checkout. The drift
-tests in tests/test_surface.py read them through the same path an
-installed release uses — and pin every taught tool/command to the live
-surfaces.
+The SKILL.md text, its frontmatter parsing and — since stage R3 — the
+install copy loop live in Rust (`src/skills.rs`, embedded with
+`include_str!`). This module keeps the names, the `SkillNotFound` class
+and the destinations policy. `mcp_server` serves each pack as a
+`skill://ikat*` resource, so an MCP-only host can read the guides
+without a repo checkout. The drift tests in tests/test_surface.py read
+them through the same path an installed release uses — and pin every
+taught tool/command to the live surfaces.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from pathlib import Path
 from .._core import skill_description as _skill_description
 from .._core import skill_names as _skill_names
 from .._core import skill_text as _skill_text
+from .._core import skills_install as _skills_install
 
 #: Every skill shipped in the wheel, sorted for stable CLI/resource order.
 SKILL_NAMES = tuple(_skill_names())
@@ -58,21 +59,6 @@ def iter_skills() -> Iterator[tuple[str, str]]:
         yield name, skill_description(name)
 
 
-def _selected(names: Iterable[str] | None) -> tuple[str, ...]:
-    """Validated, deduplicated skill-name selection (all when None)."""
-    if not names:
-        return SKILL_NAMES
-    chosen: list[str] = []
-    for name in names:
-        if name not in SKILL_NAMES:
-            raise SkillNotFound(
-                f"unknown skill {name!r}; available: {', '.join(SKILL_NAMES)}"
-            )
-        if name not in chosen:
-            chosen.append(name)
-    return tuple(chosen)
-
-
 @dataclass(frozen=True)
 class InstallResult:
     """One skill copy attempt."""
@@ -109,21 +95,12 @@ def install(
     Existing skill directories are left alone unless ``force`` is set,
     so a re-run never clobbers local edits by accident.
     """
-    dest = Path(destination).expanduser()
-    results: list[InstallResult] = []
-    for name in _selected(names):
-        target = dest / name
-        marker = target / "SKILL.md"
-        existed = marker.is_file()
-        if existed and not force:
-            results.append(InstallResult(target, "skipped"))
-            continue
-        target.mkdir(parents=True, exist_ok=True)
-        # Bytes, not text: the published LF endings are the same on
-        # every platform, which is what `skill_text` returns.
-        marker.write_bytes(skill_text(name).encode("utf-8"))
-        results.append(InstallResult(target, "updated" if existed else "installed"))
-    return results
+    selected = list(names) if names else None
+    try:
+        copied = _skills_install(str(destination), selected, force)
+    except KeyError as e:
+        raise SkillNotFound(e.args[0]) from None
+    return [InstallResult(Path(path), status) for path, status in copied]
 
 
 __all__ = [

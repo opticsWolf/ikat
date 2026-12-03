@@ -1,27 +1,30 @@
-"""Phase 1: document assembly. Thin wrapper — all compute lives in Rust.
+"""Phase 1: document assembly. Thin wrapper — all compute and host I/O
+lives in Rust.
 
 `BuildSpec` carries everything document-specific that `ikat.toml`
 doesn't cover (diagram/plot/table registries, thanks, author,
 bibliography name, the validated `.bib` keyset). Since stage R2 the
 model itself is a `#[pyclass]` in `src/model.rs` — one serde schema, no
-Python copy — so this module only resolves paths, verifies local
-figures and drives the core.
+Python copy. Since stage R3 the path build (toml read, `[template]`
+files, local-figure verification, PDF page counts) is `src/document.rs`
+too; this module only re-exports the names and keeps `with_file`'s
+value-level guard.
 """
 
 from __future__ import annotations
 
-import re as _re
-import zlib as _zlib
 from pathlib import Path
 
 from ._core import BuildResult, BuildSpec, DiagramEntry, LocalFigure
 from ._core import bib_keys as _bib_keys
 from ._core import bib_safe as _bib_safe
 from ._core import build_document as _build_document
+from ._core import build_from_paths as _build_from_paths
 from ._core import error_with_file as _error_with_file
 from ._core import list_skeletons as _list_skeletons
 from ._core import list_templates as _list_templates
-from ._core import parse_config as _parse_config
+from ._core import read_skeleton as _read_skeleton
+from ._core import read_template as _read_template
 from ._core import template_path as _template_path
 from ._core import template_preset as _template_preset
 from ._core import template_presets as _template_presets
@@ -74,111 +77,9 @@ def spec_from_dict(raw: dict) -> BuildSpec:
     return BuildSpec.from_dict(raw)
 
 
-_IMG_RE = _re.compile(r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
-_FRAG_RE = _re.compile(r"#page=(\d+)$", _re.IGNORECASE)
-_REMOTE_RE = _re.compile(r"(?i)^(https?://|mailto:|data:|#)")
-_EMBED_EXTS = {".pdf", ".png", ".jpg", ".jpeg"}
-_CONVERT_HINT = {
-    ".gif": "convert GIF to PNG and re-run",
-    ".svg": "convert SVG to PDF and re-run",
-    ".tif": "convert to PNG and re-run",
-    ".tiff": "convert to PNG and re-run",
-    ".bmp": "convert to PNG and re-run",
-}
-_PAGE_RE = _re.compile(rb"/Type\s*/Page([^sA-Za-z]|$)")
-_PAGES_RE = _re.compile(rb"/Type\s*/Pages([^A-Za-z]|$)")
-
-
-def _pdf_page_count(path: Path) -> int | None:
-    """Conservative PDF page count (stdlib only): counts page dicts
-    in raw objects plus zlib-inflated streams (modern PDFs compress
-    them), with exactly-one catalog root as a sanity gate. Returns
-    None when not evidently a single- or multi-page PDF — callers
-    treat unknown as unembeddable (never guess at content)."""
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return None
-    if not data.startswith(b"%PDF"):
-        return None
-    n = len(_PAGE_RE.findall(data))
-    if n == 1 and len(_PAGES_RE.findall(data)) == 1:
-        return 1
-    for m in _re.finditer(rb"stream\r?\n(.*?)endstream", data, _re.S):
-        for blob in (m.group(1), m.group(1).rstrip(b"\r\n")):
-            try:
-                dec = _zlib.decompress(blob)
-            except Exception:
-                continue
-            n += len(_PAGE_RE.findall(dec))
-            break
-    if n >= 1 and len(_PAGES_RE.findall(data)) == 1:
-        return n
-    return None
-
-
-def _resolve_local_figures(md_text: str, base: Path) -> list[LocalFigure]:
-    """Local-figure policy (0.13.4): per `![alt](target)` target —
-    remote/data/mailto untouched (alt-text path); local candidates
-    resolved against `base`, verified (existence + PDF/PNG/JPG),
-    PDF page-counted (multi-page or unverifiable never embeds:
-    bare includegraphics would take page 1 silently); `#page=N`
-    fragments are explicit intent and embed with the page option."""
-    out: list[LocalFigure] = []
-    seen: set[str] = set()
-    for m in _IMG_RE.finditer(md_text):
-        target = m.group(2)
-        if target in seen or _REMOTE_RE.match(target):
-            continue
-        seen.add(target)
-        frag = _FRAG_RE.search(target)
-        page = int(frag.group(1)) if frag else 0
-        name = target[:frag.start()] if frag else target
-        p = base / name
-        if not p.is_file():
-            out.append(LocalFigure(target, p.as_posix(), 0, False,
-                f"'{target}' not found (searched {base.as_posix()}); rendered as alt-text"))
-            continue
-        ext = p.suffix.lower()
-        if ext not in _EMBED_EXTS:
-            hint = _CONVERT_HINT.get(ext, "unsupported format for pdflatex")
-            out.append(LocalFigure(target, p.as_posix(), 0, False,
-                f"'{target}' not embedded: pdflatex needs PDF/PNG/JPG ({hint})"))
-            continue
-        if ext == ".pdf" and not page:
-            n = _pdf_page_count(p)
-            if n is None:
-                out.append(LocalFigure(target, p.as_posix(), 0, False,
-                    f"'{target}' page count unverifiable; not embedded (register it explicitly to include)"))
-                continue
-            if n > 1:
-                out.append(LocalFigure(target, p.as_posix(), 0, False,
-                    f"'{target}' has {n} pages; not embedded (add #page=N to select, or register a single-page graphic)"))
-                continue
-        out.append(LocalFigure(target, p.as_posix(), page, True, ""))
-    return out
-
-
-def _with_local_figures(spec: BuildSpec, md_text: str, base: Path) -> BuildSpec:
-    """Inject host-verified local figures (pre-filled bridge entries
-    win; auto-resolution covers the rest). Pure-string callers get
-    CWD-relative resolution — still verified, still noted."""
-    existing = {f.target for f in spec.local_figures}
-    fresh = [f for f in _resolve_local_figures(md_text, base) if f.target not in existing]
-    if not fresh:
-        return spec
-    # A copy, not a mutation: the caller's spec is theirs (the PyO3 model
-    # has no `dataclasses.replace`, and `to_dict`/`from_dict` is the same
-    # round trip `asdict` used to be).
-    out = BuildSpec.from_dict(spec.to_dict())
-    out.local_figures = [*spec.local_figures, *fresh]
-    return out
-
-
 def build_document(md_text: str, toml_src: str, spec: BuildSpec) -> BuildResult:
-    # Absolute base: embedded paths must compile from any CWD.
-    base = Path(spec.figure_dir) if spec.figure_dir else Path(".")
-    spec = _with_local_figures(spec, md_text, base.resolve())
+    """Weave in memory; local figures resolve against `figure_dir` (or
+    the working directory) inside the core."""
     return _build_document(md_text, toml_src, spec)
 
 
@@ -186,46 +87,19 @@ def read_template(toml_dir: str | Path, toml_src: str) -> tuple[str, list[str]]:
     """Resolve `[template]` keys: read `preamble_file` relative to the
     toml directory, split `preamble_append` lines. Returns
     `(override_content, append_lines)`; empty when unconfigured."""
-    cfg = _parse_config(toml_src)
-    rel = cfg.get("template_preamble_file", "")
-    override = (Path(toml_dir) / rel).read_text(encoding="utf-8") if rel else ""
-    raw = cfg.get("template_preamble_append", "")
-    return override, raw.splitlines() if raw else []
+    return _read_template(str(toml_dir), toml_src)
 
 
 def read_skeleton(toml_dir: str | Path, toml_src: str) -> str:
     """Resolve `[template] skeleton` relative to the toml directory."""
-    rel = _parse_config(toml_src).get("template_skeleton", "")
-    return (Path(toml_dir) / rel).read_text(encoding="utf-8") if rel else ""
+    return _read_skeleton(str(toml_dir), toml_src)
 
 
 def build_from_paths(md_path: str | Path, toml_path: str | Path, spec: BuildSpec) -> BuildResult:
     """Path-based build: reads md + toml, resolves `[template]` files
     relative to the toml, and weaves. `spec.preamble_*` already set
     take precedence over toml values."""
-    toml_path = Path(toml_path)
-    toml_src = toml_path.read_text(encoding="utf-8")
-    override, append = read_template(toml_path.parent, toml_src)
-    skel = read_skeleton(toml_path.parent, toml_src)
-    if skel and (override or spec.preamble_override):
-        raise ValueError("[template] skeleton is mutually exclusive with preamble_file")
-    # Head attribution for template/skeleton errors: the actual
-    # file the head text was read from. Inline spec strings stay
-    # md-attributed (no file to point at).
-    inline_head = bool(spec.preamble_override or spec.skeleton)
-    spec = BuildSpec.from_dict(spec.to_dict())
-    spec.preamble_override = spec.preamble_override or override
-    spec.preamble_append = [*spec.preamble_append, *append]
-    spec.skeleton = spec.skeleton or skel
-    md_text = Path(md_path).read_text(encoding="utf-8")
-    base = Path(spec.figure_dir) if spec.figure_dir else Path(md_path).parent
-    spec = _with_local_figures(spec, md_text, base.resolve())
-    head_path = None
-    if not inline_head:
-        cfg = _parse_config(toml_src)
-        head_rel = cfg.get("template_preamble_file", "") or cfg.get("template_skeleton", "")
-        head_path = toml_path.parent / head_rel if head_rel else None
-    return with_file(md_path, head_path, build_document, md_text, toml_src, spec)
+    return _build_from_paths(str(md_path), str(toml_path), spec)
 
 
 def _dir_arg(template_dir: str | Path | None) -> str | None:

@@ -311,10 +311,13 @@ def test_tex_for_tectonic_drops_inputenc():
 
 
 def test_tectonic_engine_errors_helpfully_without_backend(monkeypatch, tmp_path):
+    from fake_tex import only_path
     from ikat.compile import CompileError, compile_pdf
 
     monkeypatch.delenv("TECTONIC_EXE", raising=False)
-    monkeypatch.setattr("shutil.which", lambda *a, **k: None)
+    # Stage R3: the cascade resolves the binary itself, so the seam is an
+    # empty PATH, not a patched `shutil.which`.
+    only_path(monkeypatch, tmp_path / "empty")
     (tmp_path / "t.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
     try:
         compile_pdf(tmp_path, "t.tex", engine="tectonic")

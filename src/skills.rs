@@ -1,10 +1,14 @@
 //! The bundled agent skill packs: four `SKILL.md` files, embedded.
 //!
-//! `python/ikat/skills/` keeps the `install`/`default_destinations` file
-//! work (stage R3 moves the I/O), but the text, its frontmatter and the
-//! frontmatter parser live here so the MCP resources, the CLI and a
-//! future native binary all read the same bytes.
+//! The text, its frontmatter and the frontmatter parser live here so
+//! the MCP resources, the CLI and a future native binary all read the
+//! same bytes. Since stage R3 the install copy loop is here too: the
+//! Python layer keeps the `InstallResult` shape and the destinations
+//! policy, not the file work.
 
+use std::path::{Path, PathBuf};
+
+use crate::document::HostError;
 use crate::templates::lf;
 
 /// Every skill shipped in the wheel, in CLI/resource order.
@@ -149,10 +153,91 @@ fn describe(name: &str, text: &str) -> Result<String, String> {
     Ok(description)
 }
 
+/// One skill copy attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallResult {
+    pub path: PathBuf,
+    /// `"installed"`, `"updated"` or `"skipped"`.
+    pub status: String,
+}
+
+/// `~` → the home directory, the way `Path.expanduser()` did.
+fn expanduser(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    let Some(rest) = raw.strip_prefix('~') else {
+        return path.to_path_buf();
+    };
+    if !(rest.is_empty() || rest.starts_with('/') || rest.starts_with('\\')) {
+        return path.to_path_buf(); // `~user` needs a passwd lookup; left alone
+    }
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from);
+    match home {
+        Some(home) => home.join(rest.trim_start_matches(['/', '\\'])),
+        None => path.to_path_buf(),
+    }
+}
+
+/// Validated, deduplicated skill-name selection (all when empty).
+fn selected(names: Option<&[String]>) -> Result<Vec<String>, HostError> {
+    let Some(names) = names.filter(|names| !names.is_empty()) else {
+        return Ok(skill_names());
+    };
+    let mut chosen: Vec<String> = Vec::new();
+    for name in names {
+        if !SKILL_NAMES.contains(&name.as_str()) {
+            return Err(HostError::Skill(format!(
+                "unknown skill '{}'; available: {}",
+                name,
+                SKILL_NAMES.join(", ")
+            )));
+        }
+        if !chosen.contains(name) {
+            chosen.push(name.clone());
+        }
+    }
+    Ok(chosen)
+}
+
+/// Copy bundled skills into `destination`.
+///
+/// Existing skill directories are left alone unless `force` is set, so a
+/// re-run never clobbers local edits by accident.
+pub fn install(
+    destination: &Path,
+    names: Option<&[String]>,
+    force: bool,
+) -> Result<Vec<InstallResult>, HostError> {
+    let dest = expanduser(destination);
+    let mut results = Vec::new();
+    for name in selected(names)? {
+        let target = dest.join(&name);
+        let marker = target.join("SKILL.md");
+        let existed = marker.is_file();
+        if existed && !force {
+            results.push(InstallResult {
+                path: target,
+                status: "skipped".to_string(),
+            });
+            continue;
+        }
+        std::fs::create_dir_all(&target).map_err(|e| HostError::io(&e, &target))?;
+        // Bytes, not text: the published LF endings are the same on every
+        // platform, which is what `skill_text` returns.
+        std::fs::write(&marker, skill_text(&name).map_err(HostError::Skill)?)
+            .map_err(|e| HostError::io(&e, &marker))?;
+        results.push(InstallResult {
+            path: target,
+            status: if existed { "updated" } else { "installed" }.to_string(),
+        });
+    }
+    Ok(results)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn every_bundled_skill_reads_with_lf() {
         assert_eq!(skill_names(), SKILL_NAMES.to_vec());
@@ -232,5 +317,55 @@ mod tests {
             describe("x", "---\nname: y\ndescription: d\n---\n").unwrap_err(),
             "x/SKILL.md frontmatter name does not match its directory"
         );
+    }
+
+    fn sandbox(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ikat-skills-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn install_reports_installed_then_skipped_then_updated() {
+        let dest = sandbox("install");
+        let first = install(&dest, None, false).unwrap();
+        assert_eq!(
+            first.iter().map(|r| r.status.as_str()).collect::<Vec<_>>(),
+            vec!["installed"; 4]
+        );
+        assert!(dest.join("ikat").join("SKILL.md").is_file());
+        let again = install(&dest, None, false).unwrap();
+        assert_eq!(
+            again.iter().map(|r| r.status.as_str()).collect::<Vec<_>>(),
+            vec!["skipped"; 4]
+        );
+        let forced = install(&dest, None, true).unwrap();
+        assert_eq!(
+            forced.iter().map(|r| r.status.as_str()).collect::<Vec<_>>(),
+            vec!["updated"; 4]
+        );
+        let one = install(&dest, Some(&["ikat-cli".to_string()]), true).unwrap();
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].path.file_name().unwrap().to_string_lossy(), "ikat-cli");
+        assert_eq!(
+            std::fs::read_to_string(dest.join("ikat-cli").join("SKILL.md")).unwrap(),
+            skill_text("ikat-cli").unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn unknown_install_names_are_a_skill_error() {
+        let dest = sandbox("unknown");
+        let err = install(&dest, Some(&["nope".to_string()]), false).unwrap_err();
+        match err {
+            HostError::Skill(msg) => assert_eq!(
+                msg,
+                "unknown skill 'nope'; available: ikat, ikat-api, ikat-cli, ikat-mcp"
+            ),
+            other => panic!("expected a skill error, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dest);
     }
 }

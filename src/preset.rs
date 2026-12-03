@@ -4,8 +4,8 @@
 //! assembles by hand (series names, values, min/max whiskers,
 //! optional refline, footnote) — no new schema invented, so the
 //! showcase figures must round-trip byte-identical through here.
-//! Rust never touches the filesystem: the Python wrapper
-//! (`python/ikat/preset.py`) reads files and names them in errors.
+//! Since stage R3 the file probe and the read live here too
+//! (`load_preset`): a preset path is host I/O like any other.
 
 use serde::Deserialize;
 
@@ -194,6 +194,25 @@ pub fn preset_to_tikz(src: &str) -> Result<String, crate::error::Error> {
             other.to_string(),
         )),
     }
+}
+
+/// Render a preset given as a file path or as raw JSON.
+///
+/// A string that names an existing file is read as a file; anything else
+/// is parsed as JSON source. The probe never raises (a 300-char JSON
+/// string is longer than `NAME_MAX`, so POSIX answers ENAMETOOLONG where
+/// Windows just answers false — both mean "source"). Errors name the
+/// origin: the normalised path, or `<preset>`.
+pub fn load_preset(path_or_src: &str) -> Result<String, String> {
+    let path = std::path::Path::new(path_or_src);
+    let is_file = path.is_file();
+    let (src, origin) = if is_file {
+        let text = crate::document::read_text(path).map_err(|e| e.to_string())?;
+        (text, crate::document::path_str(path))
+    } else {
+        (path_or_src.to_string(), "<preset>".to_string())
+    };
+    preset_to_tikz(&src).map_err(|e| format!("preset {origin}: {e}"))
 }
 
 #[cfg(test)]

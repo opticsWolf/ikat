@@ -1,19 +1,20 @@
-//! ikat core: Rust compute for the md→tex/pdf pipeline, exposed to
-//! Python through PyO3. Thin wrappers live in `python/ikat/`; all
-//! parsing, layout, and code generation lives here.
+//! ikat core: Rust compute and host I/O for the md→tex/pdf pipeline,
+//! exposed to Python through PyO3. Thin wrappers live in `python/ikat/`;
+//! parsing, layout, code generation, paths and subprocesses live here.
 
-// Without the `python` feature this crate is a plain rlib whose only
-// consumer so far is `cargo test`; the PyO3 layer stays the sole
-// entry point for the compute functions until the native binary
-// (stage R4) calls them directly.
+// Without the `python` feature this crate is a plain rlib: `cargo test`
+// links it, and the public `build_paths` entry (stage R3) is what the
+// native binary (stage R4) will call.
 #![cfg_attr(not(feature = "python"), allow(dead_code))]
 
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
 mod autolayout;
+mod compile;
 mod config;
 mod doc;
+mod document;
 mod error;
 mod md;
 mod emit;
@@ -38,11 +39,40 @@ mod unicode;
 mod tectonic;
 mod texenv;
 
+/// Whole builds from files on disk, no Python in the loop: the native
+/// binary (stage R4) calls this directly, `ikat.document.build_from_paths`
+/// is its PyO3 name. The spec and result are the same Rust models the
+/// `#[pyclass]` layer wraps.
+pub use document::build_paths;
+pub use model::{BuildResult, BuildSpec, DiagramEntry};
+
 /// Rendered error helper: the Display string crosses the
 /// boundary (exception type unchanged — still `ValueError`).
 #[cfg(feature = "python")]
 fn verr(e: crate::error::Error) -> pyo3::PyErr {
     pyo3::exceptions::PyValueError::new_err(e.to_string())
+}
+
+// Stage R3: the host-I/O failures keep their Python exception classes.
+// `CompileError` stays a Python class (`python/ikat/compile.py`) until
+// R6; the wrapper re-raises it from this distinguishable Rust error.
+#[cfg(feature = "python")]
+pyo3::create_exception!(_core, CompileFailed, pyo3::exceptions::PyRuntimeError);
+
+/// Map a host-layer failure to the Python exception it always was.
+#[cfg(feature = "python")]
+fn host_err(e: crate::document::HostError) -> pyo3::PyErr {
+    use crate::document::HostError;
+    let message = e.to_string();
+    match e {
+        HostError::Io { not_found: true, .. } => {
+            pyo3::exceptions::PyFileNotFoundError::new_err(message)
+        }
+        HostError::Io { .. } => pyo3::exceptions::PyOSError::new_err(message),
+        HostError::Value(_) => pyo3::exceptions::PyValueError::new_err(message),
+        HostError::Compile(_) => CompileFailed::new_err(message),
+        HostError::Skill(_) => pyo3::exceptions::PyKeyError::new_err(message),
+    }
 }
 
 /// Convert a mermaid flowchart block to a standalone `tikzpicture`.
@@ -160,7 +190,8 @@ fn parse_config(src: &str) -> PyResult<std::collections::HashMap<String, String>
 /// Full document build: Markdown + ikat.toml + a `BuildSpec` → a
 /// `BuildResult`. This is the only document entry point: the spec is the
 /// `#[pyclass]` model itself, so there is no second schema to keep in
-/// step.
+/// step. Local figures resolve here (stage R3): the host stat and the
+/// PDF page count are part of the build, not a Python pre-pass.
 #[cfg(feature = "python")]
 #[pyfunction]
 fn build_document(
@@ -169,8 +200,161 @@ fn build_document(
     toml_src: &str,
     spec: &model::BuildSpec,
 ) -> PyResult<Py<model::BuildResult>> {
-    let r = doc::build_document(md_text, toml_src, spec).map_err(verr)?;
+    let r = document::build_document(md_text, toml_src, spec).map_err(host_err)?;
     Py::new(py, r)
+}
+
+/// Path-based build: read md + toml, resolve `[template]` files relative
+/// to the toml, verify local figures, weave. `ikat.document
+/// .build_from_paths` is this call.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn build_from_paths(
+    py: Python<'_>,
+    md_path: &str,
+    toml_path: &str,
+    spec: &model::BuildSpec,
+) -> PyResult<Py<model::BuildResult>> {
+    let r = document::build_paths(
+        std::path::Path::new(md_path),
+        std::path::Path::new(toml_path),
+        spec,
+    )
+    .map_err(host_err)?;
+    Py::new(py, r)
+}
+
+/// `[template]` keys resolved against the toml directory:
+/// `(preamble_file content, preamble_append lines)`.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn read_template(toml_dir: &str, toml_src: &str) -> PyResult<(String, Vec<String>)> {
+    document::read_template(std::path::Path::new(toml_dir), toml_src).map_err(host_err)
+}
+
+/// `[template] skeleton` content, read relative to the toml directory.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn read_skeleton(toml_dir: &str, toml_src: &str) -> PyResult<String> {
+    document::read_skeleton(std::path::Path::new(toml_dir), toml_src).map_err(host_err)
+}
+
+/// Compile `main_tex` in `workdir`; returns the PDF path. Raises the
+/// `CompileFailed` marker, which `python/ikat/compile.py` re-raises as
+/// its `CompileError`.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (workdir, main_tex, ensure_packages=false, engine="pdflatex"))]
+fn compile_pdf(
+    workdir: &str,
+    main_tex: &str,
+    ensure_packages: bool,
+    engine: &str,
+) -> PyResult<String> {
+    compile::compile_pdf(
+        std::path::Path::new(workdir),
+        main_tex,
+        ensure_packages,
+        engine,
+    )
+    .map(|pdf| pdf.to_string_lossy().into_owned())
+    .map_err(|e| CompileFailed::new_err(e.0))
+}
+
+/// Write `fig.tex` in `workdir`, compile it, return the PDF path.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (tikz_src, workdir, engine="pdflatex"))]
+fn compile_standalone(tikz_src: &str, workdir: &str, engine: &str) -> PyResult<String> {
+    standalone::compile_standalone(tikz_src, std::path::Path::new(workdir), engine)
+        .map(|pdf| pdf.to_string_lossy().into_owned())
+        .map_err(host_err)
+}
+
+/// Preset markup from a file path or raw JSON (the path probe is Rust's
+/// now); errors name the origin the way `preset.load_preset` did.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn load_preset(path_or_src: &str) -> PyResult<String> {
+    preset::load_preset(path_or_src).map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
+/// The Tectonic/XeTeX variant of a woven document (no `inputenc` line).
+#[cfg(feature = "python")]
+#[pyfunction]
+fn tex_for_tectonic(tex: &str) -> String {
+    doc::tex_for_tectonic(tex)
+}
+
+/// Copy bundled skills into `destination`: `[(path, status)]`.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (destination, names=None, force=false))]
+fn skills_install(
+    destination: &str,
+    names: Option<Vec<String>>,
+    force: bool,
+) -> PyResult<Vec<(String, String)>> {
+    skills::install(std::path::Path::new(destination), names.as_deref(), force)
+        .map(|results| {
+            results
+                .into_iter()
+                .map(|r| (document::path_str(&r.path), r.status))
+                .collect()
+        })
+        .map_err(host_err)
+}
+
+/// `(probe file, tlmgr package)` pairs a `.tex` source requires.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn texenv_needs(tex: &str) -> Vec<(String, String)> {
+    compile::needs(tex)
+}
+
+/// `kpsewhich` verdict per file: `True`/`False`, `None` when unprobable.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn texenv_probe(files: Vec<String>) -> Vec<(String, Option<bool>)> {
+    compile::probe(&files)
+}
+
+#[cfg(feature = "python")]
+fn report_dict<'py>(
+    py: Python<'py>,
+    report: &compile::Report,
+    with_install: bool,
+) -> PyResult<pyo3::Bound<'py, pyo3::types::PyDict>> {
+    let dict = pyo3::types::PyDict::new(py);
+    dict.set_item("needs", report.needs.clone())?;
+    dict.set_item("missing", report.missing.clone())?;
+    dict.set_item("unprobed", report.unprobed.clone())?;
+    dict.set_item("ok", report.ok)?;
+    if with_install {
+        dict.set_item("installed_now", report.installed_now.clone())?;
+        dict.set_item("hint", report.hint.clone())?;
+    }
+    Ok(dict)
+}
+
+/// Probe the preamble: what is needed, missing, or unprobable.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn texenv_check<'py>(py: Python<'py>, tex: &str) -> PyResult<pyo3::Bound<'py, pyo3::types::PyDict>> {
+    report_dict(py, &compile::check(tex), false)
+}
+
+/// Probe, and `tlmgr install` what is missing (never raises for missing
+/// packages; `ok: False` plus a `hint` instead).
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (tex, install=true))]
+fn texenv_ensure<'py>(
+    py: Python<'py>,
+    tex: &str,
+    install: bool,
+) -> PyResult<pyo3::Bound<'py, pyo3::types::PyDict>> {
+    report_dict(py, &compile::ensure(tex, install), true)
 }
 
 /// Auto-layout (M7.1): measure every floatable fence in `md_text`
@@ -513,6 +697,20 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(skill_names, m)?)?;
     m.add_function(wrap_pyfunction!(skill_text, m)?)?;
     m.add_function(wrap_pyfunction!(skill_description, m)?)?;
+    // Stage R3: host I/O — documents, compiler, texenv, presets, skills.
+    m.add("CompileFailed", m.py().get_type::<CompileFailed>())?;
+    m.add_function(wrap_pyfunction!(build_from_paths, m)?)?;
+    m.add_function(wrap_pyfunction!(read_template, m)?)?;
+    m.add_function(wrap_pyfunction!(read_skeleton, m)?)?;
+    m.add_function(wrap_pyfunction!(compile_pdf, m)?)?;
+    m.add_function(wrap_pyfunction!(compile_standalone, m)?)?;
+    m.add_function(wrap_pyfunction!(load_preset, m)?)?;
+    m.add_function(wrap_pyfunction!(tex_for_tectonic, m)?)?;
+    m.add_function(wrap_pyfunction!(skills_install, m)?)?;
+    m.add_function(wrap_pyfunction!(texenv_needs, m)?)?;
+    m.add_function(wrap_pyfunction!(texenv_probe, m)?)?;
+    m.add_function(wrap_pyfunction!(texenv_check, m)?)?;
+    m.add_function(wrap_pyfunction!(texenv_ensure, m)?)?;
     #[cfg(all(feature = "tectonic", target_os = "linux"))]
     m.add_function(wrap_pyfunction!(compile_tectonic_pdf, m)?)?;
     Ok(())
