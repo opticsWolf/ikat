@@ -1,4 +1,4 @@
-"""Document pipeline: Markdown fences → floated LaTeX elements.
+"""Document pipeline: Markdown fences -> floated LaTeX elements.
 
 Every name here is a delegation into `_core` (`src/pipeline.rs`,
 stage R1 of `docs/PORT-TO-RUST.md`): fence extraction, attribute
@@ -8,17 +8,10 @@ The module survives as the public Python surface — `Element` is the
 same object graph (`_core.Element`, attribute names unchanged), and
 `weave_fragment` returns a list of it.
 
-An `Element` is one floatable unit (diagram, plot, table). Its
-column span resolves from three levels, weakest first:
-
-1. `ikat.toml [spans]` default for the element kind
-   (`diagram = "wide"`, `plot/table = "column"`);
-2. per-element override on the fence info line,
-   e.g. ```` ```mermaid {span=column} ````;
-3. explicit `span=` argument at the call site.
-
-`figure` spans one column, `figure*` spans both — the same vocabulary
-the paper build already uses, now configurable instead of hardcoded.
+An `Element` is one floatable unit (diagram, plot, table). Its column
+span resolves from three levels, weakest first: `ikat.toml [spans]`,
+the fence attribute line, then the explicit `span=` argument. `figure`
+spans one column, `figure*` both.
 """
 
 from __future__ import annotations

@@ -3,12 +3,12 @@ lives in Rust.
 
 `BuildSpec` carries everything document-specific that `ikat.toml`
 doesn't cover (diagram/plot/table registries, thanks, author,
-bibliography name, the validated `.bib` keyset). Since stage R2 the
-model itself is a `#[pyclass]` in `src/model.rs` — one serde schema, no
-Python copy. Since stage R3 the path build (toml read, `[template]`
-files, local-figure verification, PDF page counts) is `src/document.rs`
-too; this module only re-exports the names and keeps `with_file`'s
-value-level guard.
+bibliography name, the validated `.bib` keyset). The model itself is a
+`#[pyclass]` in `src/model.rs` (stage R2) and the path build (toml read,
+`[template]` files, local-figure verification, PDF page counts) is
+`src/document.rs` (stage R3) — one serde schema, no Python copy. What is
+left here is the `Path`/`str` marshalling those names take and
+`with_file`'s value-level guard.
 """
 
 from __future__ import annotations
@@ -17,8 +17,8 @@ from pathlib import Path
 
 from ._core import BuildResult, BuildSpec, DiagramEntry, LocalFigure
 from ._core import bib_keys as _bib_keys
-from ._core import bib_safe as _bib_safe
-from ._core import build_document as _build_document
+from ._core import bib_safe
+from ._core import build_document
 from ._core import build_from_paths as _build_from_paths
 from ._core import error_with_file as _error_with_file
 from ._core import list_skeletons as _list_skeletons
@@ -75,12 +75,6 @@ def spec_from_dict(raw: dict) -> BuildSpec:
     """BuildSpec from a plain dict (CLI --spec JSON, MCP spec_json).
     Unknown keys are ignored; diagrams accept entry dicts."""
     return BuildSpec.from_dict(raw)
-
-
-def build_document(md_text: str, toml_src: str, spec: BuildSpec) -> BuildResult:
-    """Weave in memory; local figures resolve against `figure_dir` (or
-    the working directory) inside the core."""
-    return _build_document(md_text, toml_src, spec)
 
 
 def read_template(toml_dir: str | Path, toml_src: str) -> tuple[str, list[str]]:
@@ -154,8 +148,5 @@ def template_preset(name: str) -> dict[str, str]:
 
 
 def bib_keys(bib_src: str) -> set:
+    """The `@type{key,` keys of a `.bib` source, as a set."""
     return set(_bib_keys(bib_src))
-
-
-def bib_safe(bib_src: str) -> str:
-    return _bib_safe(bib_src)

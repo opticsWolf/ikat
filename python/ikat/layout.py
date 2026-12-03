@@ -8,20 +8,18 @@ suggestions with `action == "change"`. Plots ride the caller's hook
 (`plot_insert_before`), not md fences, so plot suggestions are
 report-only: put the suggested attrs into `plot_attrs` by hand.
 
-Table span/pos advice mirrors the weaver's fit order (column, wider
-multi-column spans, landscape page, split): the suggestion names the
-span and the placement, and `reason` says which rung fired. A
-landscape page is not an attribute — the weaver decides it from the
-measured geometry and reports it in `reason` (`pos` is `page`
-because that page belongs to the table).
+`spec` is the one conversion left here: the core takes it as JSON,
+callers pass a `BuildSpec` (or a dict, or nothing).
 """
 
 from __future__ import annotations
 
 import json
 
-import ikat
-from ikat.document import BuildSpec, spec_from_dict
+from . import _core
+from .document import BuildSpec, spec_from_dict
+
+__all__ = ["apply", "report", "suggest"]
 
 
 def suggest(
@@ -42,12 +40,12 @@ def suggest(
         spec = BuildSpec()
     elif isinstance(spec, dict):
         spec = spec_from_dict(spec)
-    return json.loads(ikat._core.suggest_layout(md_text, toml_src, spec.to_json()))
+    return json.loads(_core.suggest_layout(md_text, toml_src, spec.to_json()))
 
 
 def report(suggestions: list[dict]) -> str:
     """One human-readable line per suggestion (`_core.layout_report`)."""
-    return ikat._core.layout_report(json.dumps(list(suggestions)))
+    return _core.layout_report(json.dumps(list(suggestions)))
 
 
 def apply(md_text: str, suggestions: list[dict]) -> tuple[str, int]:
@@ -57,4 +55,4 @@ def apply(md_text: str, suggestions: list[dict]) -> tuple[str, int]:
     their pending `%% table` directive (inserted when missing).
     Returns `(new_md, n_changed)`. Plots are skipped (report-only).
     """
-    return ikat._core.apply_layout(md_text, json.dumps(list(suggestions)))
+    return _core.apply_layout(md_text, json.dumps(list(suggestions)))

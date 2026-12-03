@@ -10,15 +10,12 @@ names and the report shape.
 
 from __future__ import annotations
 
-from ._core import texenv_check as _check
-from ._core import texenv_ensure as _ensure
-from ._core import texenv_needs as _needs
+from ._core import texenv_check as check
+from ._core import texenv_ensure as ensure
+from ._core import texenv_needs as needs
 from ._core import texenv_probe as _probe
 
-
-def needs(tex_source: str) -> list[tuple[str, str]]:
-    """`(probe file, tlmgr package)` pairs a `.tex` source requires."""
-    return _needs(tex_source)
+__all__ = ["check", "ensure", "needs", "probe"]
 
 
 def probe(files: list[str]) -> dict[str, bool | None]:
@@ -28,16 +25,3 @@ def probe(files: list[str]) -> dict[str, bool | None]:
     file it finds, so anything not echoed back is missing.
     """
     return dict(_probe(list(files)))
-
-
-def check(tex_source: str) -> dict:
-    """Report what's needed, missing, or unprobable (no installing)."""
-    return _check(tex_source)
-
-
-def ensure(tex_source: str, install: bool = True) -> dict:
-    """Probe, and `tlmgr install` what's missing. Returns a report.
-
-    Never raises for missing packages (returns `ok: False` + `hint`).
-    """
-    return _ensure(tex_source, install)
