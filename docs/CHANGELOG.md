@@ -7,7 +7,7 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
-## Unreleased — R3: host I/O
+## v0.17.0 — R3: host I/O
 
 Stage R3 of the Rust port (`docs/PORT-TO-RUST.md`, decision 5): the
 filesystem and the processes move into the crate, so "Rust never
