@@ -7,6 +7,71 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
+## Unreleased — R6: errors and leftovers
+
+Stage R6 of the Rust port (`docs/PORT-TO-RUST.md`, the last one): the
+error classes and the Python leftovers. No output changes — the
+`tests/fixtures/port/generate.py --check` oracle is 11/11 `ok` with no
+fixture re-recorded, `cargo test` is green on every feature
+combination (413 tests with `--features cli,mcp`) and `pytest -q` is
+183 passed / 0 skipped. Version stays 0.19.0 (the 0.20.0 bump is the
+release step).
+
+- **`ErrorKind` (`src/error.rs`)** — the five exception classes the
+  Python surface raises, decided in Rust: `Data` → `ValueError`,
+  `Compile` → `CompileError` (`RuntimeError`), `Skill` →
+  `SkillNotFound` (`KeyError`), `NotFound` → `FileNotFoundError`,
+  `Io` → `OSError`. `ErrorKind::to_pyerr` is the only place a `PyErr`
+  is built; `document::HostError::kind` and `registry::ToolError::kind`
+  pick the kind, so a call site cannot pick a class by accident.
+- **`CompileError` and `SkillNotFound` are Rust types now**, made with
+  pyo3 `create_exception!` and exported from `_core`. Same bases, same
+  messages, same import paths — `ikat.compile.CompileError` and
+  `ikat.skills.SkillNotFound` — so `except CompileError`,
+  `except KeyError` and `pytest.raises(...)` clauses in `tests/` and
+  user code are unchanged. The `CompileFailed` marker and both Python
+  re-wraps are gone, so a compile failure reaches the caller with one
+  fewer `raise ... from None`; `ikat.standalone.CompileError` (an
+  import that existed only to re-raise) is gone with them, and
+  `ikat.standalone.compile_standalone` raises the same object.
+- **Leftovers gone**: `python/ikat/` 1,136 → **1,002 lines** —
+  `registry.py` 259 → 191 (the 15 tool callables are one factory over
+  the Rust spec instead of 15 hand-written `_call` bodies),
+  `skills/__init__.py` 114 → 90, `compile.py` 54 → 38, `texenv.py`
+  43 → 27, `standalone.py` 33 → 29, `pipeline.py` 42 → 35,
+  `layout.py` 60 → 58, `preset.py` 16 → 23 (the `Path` `regen.py`
+  passes), `document.py` 161 → 152,
+  `__init__.py` 93 → 98 (docstring; the import list is the surface),
+  `cli.py`/`mcp_server.py` unchanged (both are pinned: argparse's
+  `ikat help` text and the FastMCP transport). No module could be
+  deleted outright: every `ikat.<module>` path is imported by a test,
+  an example or the R0 fixture generator, so each is now a re-export
+  surface. `ikat.__all__` dropped **`parse_config`**,
+  **`read_skeleton`** and **`read_template`** (zero references in
+  `tests/`, `examples/`, `docs/` and the SKILL.md packs; the first two
+  stay at `ikat._core.parse_config`/`ikat.config_spans` and
+  `ikat.document.*`).
+- **`ikat mcp`** (`src/cli.rs`, `#[cfg(feature = "mcp")]`): the R5
+  follow-up. The native binary serves the registry over MCP on stdio
+  through `mcp::serve_stdio`, no Python and no MCP SDK. The wheel is
+  built with `python,cli` only, so the pip CLI's tree, the
+  argparse view and `cli_help.txt` are unchanged; `.github/workflows/
+  release.yml` now builds the released binaries with `--features
+  cli,mcp` and smoke-tests the verb.
+- **Docs**: `docs/ARCHITECTURE.md` rewritten for the boundary the port
+  produced (Rust owns model, text, host I/O, CLI, registry, MCP; Python
+  is the binding, the console shim and the FastMCP glue), with the
+  error-text contract in §7 extended by the class table;
+  `docs/PORT-TO-RUST.md` §0 carries the done status and the measured
+  end state, §7 a status per stage.
+- **Tests**: `tests/test_error_classes.py` (the classes are the same
+  objects at every import path and keep their bases; `compile_pdf` and
+  `skill_text`/`install` raise them), `src/error.rs`'s
+  `every_kind_names_its_python_class`, `src/document.rs`'s
+  `host_errors_keep_their_python_classes`, and
+  `tests/cli_binary.rs`'s `mcp_serves_the_registry_over_stdio`
+  (`initialize` + `tools/list` against the real binary, `mcp`-gated).
+
 ## v0.19.0 — R5: MCP schema pipeline
 
 Stage R5 of the Rust port (`docs/PORT-TO-RUST.md`, decision 1): the

@@ -9,7 +9,22 @@ Report and plan only — no code was changed to produce this.
 
 ## 0. Verdict
 
-Python is **2,611 lines** of the **19,157-line** implementation
+**Done.** Stages R0–R6 (§7) have shipped; this document is the record
+of how. Final sizes at R6: `src/*.rs` **26,001 lines**,
+`python/ikat/` **1,002 lines** (from 2,611 at the basis commit; R0–R5
+had already cut it to 1,136, R6 removed the last 134). Every name in
+the inventory below either moved into `src/` or stayed as a
+re-export, and the parts that stayed are a binding rather than a
+layer — the re-export list, the console-script/argparse view, the
+FastMCP transport glue and the exception classes
+(`docs/ARCHITECTURE.md` §4 lists what and why). Nothing in the
+plan's non-goals (§11) was touched: output bytes, error text, the
+CLI's flag vocabulary, `md_spike.rs`, the tectonic gating and the
+paper tree are unchanged, and
+`tests/fixtures/port/generate.py --check` is still 11/11 `ok` with no
+fixture re-recorded.
+
+Python was **2,611 lines** of the **19,157-line** implementation
 (`src/*.rs` 16,546 + `python/ikat/` 2,611) — **13.6 %**. Sorted by
 what it is:
 
@@ -297,6 +312,21 @@ branch off `dev_rustify` and merges back into it, not into `main`;
 Stage dependencies: R0 → {R1, R2} (parallel) → R3 → {R4, R5}
 (parallel) → R6.
 
+Status of every stage (merged into `dev_rustify`):
+
+| stage | planned version | status |
+|---|---|---|
+| R0 freeze the oracle | 0.14.0 | done — 11 fixtures in `tests/fixtures/port/`, `--check` green |
+| R1 pure text layer | 0.15.0 | done — `pipeline`, `layout`, `standalone`, `with_file` in Rust |
+| R2 data models and assets | 0.16.0 | done — `#[pyclass]` model, `include_str!` templates/skills |
+| R3 host I/O | 0.17.0 | done — documents, compiler, texenv in Rust |
+| R4 native CLI binary | 0.18.0 | done — `src/cli.rs`, `[[bin]] ikat`, `_core.cli_main` |
+| R5 MCP schema pipeline | 0.19.0 | done — registry, schemas, `_core.call_tool`, `src/mcp.rs` |
+| R6 errors and leftovers | 0.20.0 | done — `ErrorKind`, Python 1,136 → 1,002 lines, `ikat mcp` |
+
+The tree is at **0.19.0**; the 0.20.0 bump is the release step, not
+part of the R6 change (`docs/CHANGELOG.md`, "Unreleased").
+
 **R1 — pure text layer (0.15.0, ~300 lines ported, ~30 deleted).**
 `pipeline.py` + `layout.py` + `standalone.py` string work into
 `src/pipeline.rs`, `src/layout` (extend `autolayout.rs`),
@@ -365,10 +395,18 @@ assertions unchanged.
 shrink `__init__.py`; rewrite `ARCHITECTURE.md` for the new
 boundary. Merge `dev_rustify` → `dev`.
 
-Estimated end state: Rust ~18,500 lines, Python ~250 (re-exports,
-the console-script shim, MCP transport glue), roughly 430 cargo
-tests and ~90 pytest (the end-to-end, template and MCP surface
-suites).
+End state (measured at R6): `src/*.rs` **26,001 lines** and
+`python/ikat/` **1,002**, 413 cargo tests (`--features cli,mcp`) and
+183 pytest. The estimates above were low on both sides for the same
+reason: a stage adds code as well as moving it (the `mcp` server, the
+registry's schemas, the CLI tree), and three Python pieces could not
+shrink the way the plan assumed — `cli.py` keeps `build_parser()` and
+`ikat help` because `tests/test_surface.py` and the R0 `cli_help.txt`
+fixture read argparse internals, `registry.py` keeps the
+`ToolSpec`/`ToolParam` view those same tests iterate, and the
+`ikat.<module>` import paths stay because `tests/`, `examples/` and
+`tests/fixtures/port/generate.py` import them by name.
+
 
 ---
 
