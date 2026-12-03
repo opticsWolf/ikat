@@ -86,8 +86,9 @@ impl<O: Write, E: Write> CliIo for Stdio<O, E> {
 // the argument tree
 // ────────────────────────────────────────────────────────────────
 
-/// `ikat` — one command, fifteen verbs, the flag vocabulary the
-/// argparse tree had.
+/// `ikat` — one command, the fifteen verbs the argparse tree had (plus
+/// `mcp` where the Rust MCP server is compiled in), same flag
+/// vocabulary.
 #[derive(Parser, Debug)]
 #[command(
     name = "ikat",
@@ -140,6 +141,13 @@ enum Cmd {
     Version,
     #[command(about = "list commands, or one command's flags (`ikat help CMD`)")]
     Help(HelpArgs),
+    // Stage R6: the Rust MCP server (the R5 follow-up) is a verb only
+    // where the server is compiled in. The wheel builds `python,cli`
+    // without `mcp`, so the pip CLI's tree — and the R0 `cli_help.txt`
+    // fixture it renders — does not change.
+    #[cfg(feature = "mcp")]
+    #[command(about = "serve the agent tools over MCP on stdio (no Python needed)")]
+    Mcp,
 }
 
 /// `[--template-dir DIR]`: the override library heads and skeletons
@@ -446,6 +454,19 @@ fn dispatch(command: Cmd, io: &mut dyn CliIo) -> i32 {
             0
         }
         Cmd::Help(args) => cmd_help(args, io),
+        #[cfg(feature = "mcp")]
+        Cmd::Mcp => cmd_mcp(io),
+    }
+}
+
+/// `ikat mcp`: the registry's tools over MCP on the process's stdio,
+/// until the peer disconnects. Protocol output is not [`CliIo`]'s —
+/// `rmcp` owns the transport — so only a failed start reaches stderr.
+#[cfg(feature = "mcp")]
+fn cmd_mcp(io: &mut dyn CliIo) -> i32 {
+    match crate::mcp::serve_stdio() {
+        Ok(()) => 0,
+        Err(error) => fail(io, "mcp", error),
     }
 }
 
@@ -1735,26 +1756,29 @@ mod tests {
             .iter()
             .map(|sub| sub["name"].as_str().unwrap())
             .collect();
-        assert_eq!(
-            names,
-            vec![
-                "build",
-                "weave",
-                "layout",
-                "check",
-                "templates",
-                "template",
-                "flowchart",
-                "barchart",
-                "lineplot",
-                "standalone",
-                "skeletons",
-                "skeleton",
-                "skills",
-                "version",
-                "help"
-            ]
-        );
+        let mut expected = vec![
+            "build",
+            "weave",
+            "layout",
+            "check",
+            "templates",
+            "template",
+            "flowchart",
+            "barchart",
+            "lineplot",
+            "standalone",
+            "skeletons",
+            "skeleton",
+            "skills",
+            "version",
+            "help",
+        ];
+        // Stage R6: the Rust MCP server is a verb only in an `mcp` build
+        // (the wheel's tree, i.e. the R0 `cli_help.txt` fixture, has no
+        // `mcp`).
+        #[cfg(feature = "mcp")]
+        expected.push("mcp");
+        assert_eq!(names, expected);
         let skills: Vec<&str> = spec["subcommands"]
             .as_array()
             .unwrap()

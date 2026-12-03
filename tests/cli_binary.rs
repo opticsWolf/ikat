@@ -189,3 +189,76 @@ fn help_json_dumps_the_registry_without_python() {
     let want: serde_json::Value = serde_json::from_str(&fixture).unwrap();
     assert_eq!(got, want);
 }
+
+/// Stage R6: `ikat mcp` speaks MCP on stdio — no Python, no MCP SDK.
+///
+/// One `initialize`, the `initialized` notification and one
+/// `tools/list` are written up front and stdin is closed, so the server
+/// answers in order and exits on EOF: the test never blocks on a pipe.
+#[cfg(feature = "mcp")]
+#[test]
+fn mcp_serves_the_registry_over_stdio() {
+    use std::io::Write;
+    let mut child = Command::new(IKAT)
+        .arg("mcp")
+        .env("PATH", "")
+        .env_remove("PYTHONHOME")
+        .env_remove("PYTHONPATH")
+        .env_remove("VIRTUAL_ENV")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn the ikat binary");
+    let requests = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ikat-test","version":"1"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+    ];
+    {
+        let stdin = child.stdin.as_mut().expect("stdin");
+        for request in requests {
+            writeln!(stdin, "{request}").expect("write request");
+        }
+        stdin.flush().expect("flush");
+    }
+    drop(child.stdin.take()); // EOF: the server finishes and exits
+    let output = child.wait_with_output().expect("wait for mcp");
+    let stdout = stdout_of(&output);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr_of(&output));
+
+    let messages: Vec<serde_json::Value> = stdout
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            serde_json::from_str(line).unwrap_or_else(|e| panic!("not JSON: {line}: {e}"))
+        })
+        .collect();
+
+    let initialize = messages
+        .iter()
+        .find(|message| message["id"] == 1)
+        .unwrap_or_else(|| panic!("no initialize response in {stdout}"));
+    assert_eq!(initialize["result"]["serverInfo"]["name"], "ikat");
+    assert_eq!(
+        initialize["result"]["serverInfo"]["version"],
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(
+        initialize["result"]["capabilities"]["tools"].is_object(),
+        "{initialize}"
+    );
+
+    let listed = messages
+        .iter()
+        .find(|message| message["id"] == 2)
+        .unwrap_or_else(|| panic!("no tools/list response in {stdout}"));
+    let tools = listed["result"]["tools"].as_array().expect("tools");
+    assert_eq!(tools.len(), 14, "{listed}");
+    let names: Vec<&str> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"weave_document"), "{names:?}");
+    assert!(names.contains(&"version"), "{names:?}");
+}

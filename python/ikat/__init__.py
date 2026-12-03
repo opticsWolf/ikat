@@ -1,8 +1,17 @@
 """ikat: weave Markdown into camera-ready LaTeX.
 
-Thin Python wrappers over the Rust core (`ikat._core`, built with
-maturin). All parsing, layout, and code generation lives in Rust;
-this package only models documents and drives tools.
+The Rust core (`ikat._core`, built with maturin) owns the model, the
+text layer, host I/O, the CLI, the tool registry and the MCP server;
+this package is the binding — a re-export list plus the three pieces
+that are genuinely Python's: the console-script shim (`ikat.cli`), the
+FastMCP transport glue (`ikat.mcp_server`) and the harness directories
+the skill installer writes into (`ikat.skills.default_destinations`).
+
+Import paths that predate the port (`ikat.compile`, `ikat.document`,
+`ikat.layout`, `ikat.pipeline`, `ikat.preset`, `ikat.standalone`,
+`ikat.registry`, `ikat.skills`, `ikat.texenv`) are kept: they are the
+supported spelling in `tests/`, `examples/` and the SKILL.md packs, and
+they now delegate into `_core` instead of reimplementing it.
 """
 
 from ._core import (
@@ -17,7 +26,6 @@ from ._core import (
     flowchart_to_tikz,
     lineplot_to_tikz,
     package_needs,
-    parse_config,
     plots_needed,
     preset_to_tikz,
     tex_extra_packages,
@@ -27,7 +35,7 @@ from ._core import (
 )
 from .compile import compile_pdf
 from .document import BuildResult, BuildSpec, DiagramEntry, build_document
-from .document import build_from_paths, list_skeletons, list_templates, read_skeleton, read_template, template_path, template_preset
+from .document import build_from_paths, list_skeletons, list_templates, template_path, template_preset
 from .document import spec_from_dict
 from .layout import apply as apply_layout
 from .layout import report as layout_report
@@ -75,10 +83,7 @@ __all__ = [
     "load_preset",
     "package_needs",
     "preset_to_tikz",
-    "parse_config",
     "plots_needed",
-    "read_skeleton",
-    "read_template",
     "resolve_span",
     "spec_from_dict",
     "template_path",

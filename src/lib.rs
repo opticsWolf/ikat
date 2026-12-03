@@ -60,33 +60,20 @@ mod texenv;
 pub use document::build_paths;
 pub use model::{BuildResult, BuildSpec, DiagramEntry};
 
-/// Rendered error helper: the Display string crosses the
-/// boundary (exception type unchanged — still `ValueError`).
+/// Rendered error helper: the Display string crosses the boundary and
+/// the class is `ErrorKind::Data` (`ValueError`).
 #[cfg(feature = "python")]
 fn verr(e: crate::error::Error) -> pyo3::PyErr {
-    pyo3::exceptions::PyValueError::new_err(e.to_string())
+    crate::error::ErrorKind::Data.to_pyerr(e.to_string())
 }
 
-// Stage R3: the host-I/O failures keep their Python exception classes.
-// `CompileError` stays a Python class (`python/ikat/compile.py`) until
-// R6; the wrapper re-raises it from this distinguishable Rust error.
-#[cfg(feature = "python")]
-pyo3::create_exception!(_core, CompileFailed, pyo3::exceptions::PyRuntimeError);
-
 /// Map a host-layer failure to the Python exception it always was.
+/// The class choice is the failure's own ([`crate::document::HostError::kind`]),
+/// so `CompileError`/`SkillNotFound` come from `src/error.rs` directly
+/// instead of being re-raised by a Python wrapper (stage R6).
 #[cfg(feature = "python")]
 fn host_err(e: crate::document::HostError) -> pyo3::PyErr {
-    use crate::document::HostError;
-    let message = e.to_string();
-    match e {
-        HostError::Io { not_found: true, .. } => {
-            pyo3::exceptions::PyFileNotFoundError::new_err(message)
-        }
-        HostError::Io { .. } => pyo3::exceptions::PyOSError::new_err(message),
-        HostError::Value(_) => pyo3::exceptions::PyValueError::new_err(message),
-        HostError::Compile(_) => CompileFailed::new_err(message),
-        HostError::Skill(_) => pyo3::exceptions::PyKeyError::new_err(message),
-    }
+    e.kind().to_pyerr(e.to_string())
 }
 
 /// Convert a mermaid flowchart block to a standalone `tikzpicture`.
@@ -242,9 +229,10 @@ fn read_skeleton(toml_dir: &str, toml_src: &str) -> PyResult<String> {
     document::read_skeleton(std::path::Path::new(toml_dir), toml_src).map_err(host_err)
 }
 
-/// Compile `main_tex` in `workdir`; returns the PDF path. Raises the
-/// `CompileFailed` marker, which `python/ikat/compile.py` re-raises as
-/// its `CompileError`.
+/// Compile `main_tex` in `workdir`; returns the PDF path. Raises
+/// `CompileError` (`RuntimeError`) with the log tail — the class
+/// `python/ikat/compile.py` has always exposed, created in
+/// `src/error.rs` since stage R6.
 #[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (workdir, main_tex, ensure_packages=false, engine="pdflatex"))]
@@ -261,7 +249,7 @@ fn compile_pdf(
         engine,
     )
     .map(|pdf| pdf.to_string_lossy().into_owned())
-    .map_err(|e| CompileFailed::new_err(e.0))
+    .map_err(|e| crate::error::ErrorKind::Compile.to_pyerr(e.0))
 }
 
 /// Write `fig.tex` in `workdir`, compile it, return the PDF path.
@@ -632,12 +620,12 @@ fn skill_names() -> Vec<String> {
     skills::skill_names()
 }
 
-/// One bundled `SKILL.md` verbatim (LF endings), or `KeyError` naming the
-/// packs that exist.
+/// One bundled `SKILL.md` verbatim (LF endings), or `SkillNotFound`
+/// (a `KeyError`) naming the packs that exist.
 #[cfg(feature = "python")]
 #[pyfunction]
 fn skill_text(name: &str) -> PyResult<String> {
-    skills::skill_text(name).map_err(pyo3::exceptions::PyKeyError::new_err)
+    skills::skill_text(name).map_err(|e| crate::error::ErrorKind::Skill.to_pyerr(e))
 }
 
 /// The frontmatter trigger description for one skill.
@@ -782,10 +770,8 @@ fn llm_tool_definitions() -> String {
 #[cfg(feature = "python")]
 #[pyfunction]
 fn call_tool(name: &str, args_json: &str) -> PyResult<String> {
-    registry::call_tool(name, args_json).map_err(|error| match error {
-        registry::ToolError::NotFound(text) => pyo3::exceptions::PyFileNotFoundError::new_err(text),
-        registry::ToolError::Message(text) => pyo3::exceptions::PyValueError::new_err(text),
-    })
+    registry::call_tool(name, args_json)
+        .map_err(|error| error.kind().to_pyerr(error.text()))
 }
 
 /// ikat core (Rust): mermaid→TikZ, data→pgfplots, document config.
@@ -843,7 +829,11 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(skill_description, m)?)?;
     m.add_function(wrap_pyfunction!(skill_destinations, m)?)?;
     // Stage R3: host I/O — documents, compiler, texenv, presets, skills.
-    m.add("CompileFailed", m.py().get_type::<CompileFailed>())?;
+    // The error classes are the crate's (stage R6): `CompileError` and
+    // `SkillNotFound` are `create_exception!` types from `src/error.rs`,
+    // re-exported by `python/ikat/compile.py` and `python/ikat/skills/`.
+    m.add("CompileError", m.py().get_type::<crate::error::CompileError>())?;
+    m.add("SkillNotFound", m.py().get_type::<crate::error::SkillNotFound>())?;
     m.add_function(wrap_pyfunction!(build_from_paths, m)?)?;
     m.add_function(wrap_pyfunction!(read_template, m)?)?;
     m.add_function(wrap_pyfunction!(read_skeleton, m)?)?;

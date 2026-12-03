@@ -3,12 +3,13 @@
 //! The same fourteen tools the Python FastMCP transport serves, from the
 //! same registry: specs, `schemars` input schemas, validation and
 //! dispatch are [`crate::registry`]'s, so this module is the protocol
-//! binding only. No CLI subcommand is wired to it (stage R4 owns the
-//! command tree); a binary or the future native `ikat mcp` calls
-//! [`serve_stdio`].
+//! binding only. Stage R6 wires the `ikat mcp` subcommand
+//! (`src/cli.rs`, also `mcp`-gated) to [`serve_stdio`]; the wheel builds
+//! without the feature, so the pip CLI has no such verb.
 //!
 //! ```console
-//! cargo run --features mcp --example mcp_stdio   # not shipped
+//! ikat mcp                       # a --features cli,mcp binary
+//! cargo test --features mcp      # tool list, no transport
 //! ```
 
 use std::borrow::Cow;

@@ -60,7 +60,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Build the native binary
-        run: cargo build --release --features cli --bin ikat
+        # Stage R6: `mcp` too, so the released binary carries the
+        # `ikat mcp` verb (the wheel builds `python,cli` without it, so
+        # the pip CLI's argument tree stays the argparse-era one).
+        run: cargo build --release --features cli,mcp --bin ikat
       - name: Smoke test
         shell: bash
         run: |
@@ -68,6 +71,7 @@ jobs:
           [ -f "$BIN.exe" ] && BIN="$BIN.exe"
           "$BIN" version
           "$BIN" templates | head -3
+          "$BIN" help | grep -q '^  mcp'
       - name: Package
         shell: bash
         run: |

@@ -1,12 +1,22 @@
 # ikat architecture
 
-Version 0.13.7 · 2026-12-03 · 253 cargo + 149 pytest green.
+Version 0.19.0 · stage R6 of `docs/PORT-TO-RUST.md` (port complete) ·
+379 cargo + 183 pytest green.
 
 Per-module test counts are deliberately not recorded here — they go
 stale every release that adds a test, which is every release.
 Regenerate them: `cargo test` (Rust) and
 `VIRTUAL_ENV=$PWD/.venv maturin develop && .venv/Scripts/pytest tests/`
 (Python, against the built module).
+
+There is **one implementation**. `src/` owns the data model, the text
+layer (fences, attrs, spans, floats), host I/O (documents, compiler,
+texenv), the CLI, the agent-tool registry and the MCP server.
+`python/ikat/` is the binding: a re-export list, the `pip install`
+console-script shim (`ikat.cli`) and the FastMCP transport glue
+(`ikat.mcp_server`) — no rules, no second copy. The diagram below is
+the data flow inside `src/`; every module named in it is the Rust
+owner, not a Python twin.
 
 ```
 mini.md + ikat.toml
@@ -16,7 +26,7 @@ mini.md + ikat.toml
 │ Element(kind, body, caption, label, span?)         │
 │ resolve_span(): toml default ← fence attr ← call   │
 │ figure_env(): figure vs figure* + width            │
-│ (python/ikat/pipeline.py delegates to it)          │
+│ (public Python names are re-exports of these)      │
 └──────┬──────────────────────────────┬──────────────┘
        │ mermaid fence                │ data (plots)
        ▼                              ▼
@@ -32,33 +42,47 @@ mini.md + ikat.toml
 
 ## 1. The layer contract
 
-- **Rust owns everything computable.** Parsing, layout, numeric
-  formatting, and code generation are deterministic byte-level work —
-  exactly what Rust is good at, and exactly what must never differ
-  between runs. Python never post-processes Rust output, only embeds
-  it: an engine that needs different bytes (`tectonic` drops
+Six rules, each of them mechanical since the port (stage R6) rather
+than aspirational:
+
+- **Rust owns everything computable, and everything stateful.** Parsing,
+  layout, numeric formatting, code generation, the `BuildSpec` model,
+  the template/skill assets (embedded with `include_str!`), path
+  resolution, subprocesses and the tool registry live in `src/`. The
+  Python layer never post-processes Rust output and never re-decides a
+  Rust rule: an engine that needs different bytes (`tectonic` drops
   `\usepackage[utf8]{inputenc}`) gets a Rust variant
   (`doc::tex_for_tectonic`), never a Python pass over the `.tex`.
-- **Python owns documents and tools.** Fence extraction, span
-  resolution, float assembly, spec registries, and the data classes
-  callers import are glue: thin, readable, replaceable. Strings cross
-  the PyO3 boundary; decisions do not — except through `BuildSpec`,
-  the one shared model (see §4).
-- **Rust owns the filesystem it was given.** Since stage R3
-  (`docs/PORT-TO-RUST.md`) the core resolves paths (`md`, `toml`,
-  `[template]` files), stats and verifies local figures, counts PDF
-  pages (`flate2`), resolves executables through `PATH`/`PATHEXT` and
-  runs `pdflatex`/`bibtex`/`tlmgr`. The boundary is not "no I/O": it
-  is that every path arrives as an argument, nothing is guessed from
-  ambient state, and the Python layer passes exactly the paths it
-  always did. Existence, format, and page counts are computed once, in
-  the build — a missing graphic is a `file:line:` note, never a
-  TeX-log mystery.
+- **Rust owns the filesystem it was given.** Since stage R3 the core
+  resolves paths (`md`, `toml`, `[template]` files), stats and verifies
+  local figures, counts PDF pages (`flate2`), resolves executables
+  through `PATH`/`PATHEXT` and runs `pdflatex`/`bibtex`/`tlmgr`. The
+  boundary is not "no I/O": it is that every path arrives as an
+  argument, nothing is guessed from ambient state, and the Python
+  layer passes exactly the paths it always did. Existence, format and
+  page counts are computed once, in the build — a missing graphic is a
+  `file:line:` note, never a TeX-log mystery.
+- **Rust owns the command line and the protocol surfaces.** `src/cli.rs`
+  is the one clap tree; the native `[[bin]] ikat` and
+  `_core.cli_main` are the same `cli::run`, so the wheel and the binary
+  cannot drift. The fourteen agent tools are `src/registry.rs` data
+  (specs, `schemars` schemas, validation, dispatch); they are served by
+  the Python FastMCP transport and, in an `mcp` build, by the native
+  MCP server behind the `ikat mcp` verb.
+- **Python owns the binding.** What is left is the three things a Rust
+  crate cannot do for Python hosts: the `pip install` console-script
+  shim (argparse's `ikat help` text, UTF-8 stdio, `build_parser()` as
+  the argparse *view* of the clap tree), the FastMCP transport glue,
+  and the harness directories the skill installer writes into
+  (`ikat.skills.default_destinations`, which the CLI asks at run time so
+  tests can monkeypatch it). Everything else in `python/ikat/` is a
+  re-export.
 - **No matplotlib, ever.** Data graphics compile inside the document's
   own TeX run (pgfplots), so figure fonts are document fonts by
   construction. The pipeline cannot produce a font-mismatched figure.
 - **No Node.js.** Mermaid renders through our own flowchart-subset
   parser, not mermaid-cli + browser + SVG round-trip.
+
 
 ## 2. End-to-end flow
 
@@ -85,10 +109,16 @@ The hand-off between the layers is narrow on purpose:
 
 | direction | mechanism |
 |---|---|
-| Python → Rust | `BuildSpec` JSON (`spec_from_dict` is the single constructor the API, CLI `--spec`, and MCP `spec_json` all share), toml text, markdown text |
-| Rust → Python | woven body + title + counts + `FloatNeeds`; error strings (line-numbered errors are M4.1, still open) |
-| Python → TeX | complete `.tex`, staged `.bib`/`.bst`, figure PDFs |
-| TeX → Python | the PDF path, or a `CompileError` with the log tail |
+| Python → Rust | `BuildSpec` JSON (`spec_from_dict` is the single constructor the API, CLI `--spec`, and MCP `spec_json` all share), toml text, markdown text, paths as strings |
+| Rust → Python | woven body + title + counts + `FloatNeeds` as `#[pyclass]` objects; error strings (line-numbered errors are M4.1) |
+| Python → TeX | complete `.tex`, staged `.bib`/`.bst`, figure PDFs — all staged by Rust |
+| TeX → Python | the PDF path, or `CompileError` (a `RuntimeError`) with the log tail |
+
+Both paths now *are* Rust functions: `pipeline.weave_fragment` and
+`document.build_document`/`build_from_paths` are re-exports of
+`_core`, and the native binary calls the same library entries without
+an interpreter.
+
 
 ## 3. Rust core (`src/`, via `ikat._core`)
 
@@ -479,11 +509,43 @@ applied to a showcase copy, the engine reproduces the hand layout
 (8pp, identical distribution, 0 overfull — Fig 2 `0.57` vs hand
 `0.58`, Table 3 `force` vs hand `barrier`).
 
-## 4. Python layer (`python/ikat/`)
+## 4. The Python layer (`python/ikat/`) — a binding
+
+1,002 lines (from 2,611 at the 0.13.7 basis), and none of them decide
+anything: every module below either re-exports `_core` names or adapts a
+Python type the core cannot see (`Path`, a `BuildSpec` object, a
+`KeyError` message). The shapes
+that survive are the ones `tests/`, `examples/`, the SKILL.md packs and
+`docs/QUICKREF.md` import by path — `ikat.compile`, `ikat.document`,
+`ikat.layout`, `ikat.pipeline`, `ikat.preset`, `ikat.registry`,
+`ikat.skills`, `ikat.standalone`, `ikat.texenv` — because a port that
+renames the surface is an API break, not a port.
+
+- `__init__.py`: the re-export list (`__all__`, 40 names). `__all__`
+  dropped `parse_config`, `read_skeleton` and `read_template` in R6 —
+  nothing in `tests/`, `examples/`, `docs/` or the skills imported them;
+  the first is `_core.parse_config`/`ikat.config_spans`, the other two
+  stay at `ikat.document.*`.
+- `compile.py`, `standalone.py`, `pipeline.py`, `preset.py`,
+  `texenv.py`: re-exports plus the `Path`/`str` marshalling those names
+  take. No `try/except` re-wrap is left anywhere — the core raises
+  `CompileError` and `SkillNotFound` itself (§7).
+- `document.py`: `BuildSpec`/`BuildResult`/`DiagramEntry`/`LocalFigure`
+  are `#[pyclass]` wrappers of `src/model.rs`, and `with_file` is the
+  one value-level guard left (it catches a `ValueError` to prepend the
+  path the host alone knows).
+- `layout.py`: three functions, because `suggest` accepts a `BuildSpec`
+  object or a dict while the core takes spec JSON.
+- `registry.py`: the `ToolSpec`/`ToolParam` view of
+  `_core.registry_json()` and one factory for the 15 tool callables.
+- `cli.py`: the console-script shim (§4.3).
+- `mcp_server.py`: the FastMCP transport glue (§4.3).
+- `skills/__init__.py`: `InstallResult`, `default_destinations`, the
+  `install` mapping — and `SkillNotFound`, which is `_core`'s.
 
 ### 4.1 `pipeline.py` — fences, spans, floats
 
-`pipeline.py` is a delegation surface (stage R1 of
+`pipeline.py` is a pure re-export surface (stage R1 of
 `docs/PORT-TO-RUST.md`): `extract_fences`, `weave_fragment`,
 `Element`, `figure_env`, `resolve_span`, `resolve_pos` and
 `config_spans` are `_core` names, and the module keeps only the
@@ -510,9 +572,11 @@ behaviours are frozen in `tests/fixtures/port/`, so the two modes
 cannot be merged without changing output; the rules behind them no
 longer exist twice.
 
-### 4.2 `document.py` — BuildSpec assembly
+### 4.2 `document.py` — the build spec and the paths
 
-`BuildSpec` is the whole build in one dataclass: `diagrams`
+`BuildSpec` is the whole build in one object — a `#[pyclass]` over
+`src/model.rs`'s serde struct since stage R2, so the API, `--spec` files
+and MCP `spec_json` share one schema and one set of defaults: `diagrams`
 (keyed caption registry), `plots` (keyed captions) + `plot_dir` +
 `plot_insert_before` + `plot_attrs` (per-plot span/pos tuning),
 `table_captions` + `table_specs` (per-table colspecs),
@@ -526,32 +590,38 @@ legacy scalar author keeps byte parity when `authors` is empty),
 `spec_from_dict` is the one constructor; `to_json` round-trips
 it for `--spec` files. Registries are hand-owned — the spec, not
 the markdown, names captions — so renaming a caption cannot
-desynchronize the document. `build_document` runs `convert()`,
-wraps, validates, and returns `BuildResult` (title, body, full
-tex, counts). Template helpers (`list_templates`,
+desynchronize the document. `build_document` is `_core`'s (the
+`convert()` of `src/document.rs`, returning a `BuildResult`: title,
+body, full tex, counts). Template helpers (`list_templates`,
 `template_path`, `template_preset`, `list_skeletons`) serve the
-CLI, MCP, and headsproof alike.
+CLI, MCP, and headsproof alike; `template_path` returns a `Path`, and
+its "no ikat template" message is the one error text still formatted in
+Python — the available-names list is a Python-shaped message.
 
-### 4.3 `compile.py`, `texenv.py`, `cli.py`, `mcp_server.py`
+`with_file(path, head_path, fn, *args)` — the host-side half of the
+error contract (§7) — is the last piece of logic in the module: it
+catches a core `ValueError` and prefixes the path (or the head path the
+template errors belong to) that the host alone knows.
 
-- `compile.py`: since stage R3 a delegation surface, like
-  `pipeline.py`. `compile_pdf(workdir, main, ensure_packages,
-  engine)` is `_core.compile_pdf` (`src/compile.rs`), which drives
+### 4.3 `compile.py`, `texenv.py`, `standalone.py`, `cli.py`, `registry.py`, `mcp_server.py`
+
+- `compile.py`: `compile_pdf(workdir, main, ensure_packages, engine)`
+  wraps `_core.compile_pdf` (`src/compile.rs`), which drives
   `pdflatex`+`bibtex` passes, or the tectonic cascade (embedded
   binding on Linux feature builds, else the binary with
   `--keep-logs`), or texres (one binary, all passes + BibTeX to
-  convergence), raising with the log tail instead of a return
-  code. `ensure_packages=True` gates the build on the texenv
-  probe (no-op for texres). The module keeps `CompileError` (a
-  `RuntimeError` until R6, re-raised from the core's
-  `CompileFailed` marker) and `tex_for_tectonic` (a delegation).
+  convergence), raising `CompileError` with the log tail instead of a
+  return code. `ensure_packages=True` gates the build on the texenv
+  probe (no-op for texres). The module re-exports `CompileError`
+  (created in `src/error.rs` since R6) and `tex_for_tectonic`.
   Deliberately excluded from MCP (workdir-bound, minutes-long) —
   drive it from the CLI.
 - `texenv.py`: `check` (report) / `ensure` (install + re-probe)
-  are delegations into `src/compile.rs`, which owns the one
+  are re-exports of `src/compile.rs`, which owns the one
   `kpsewhich` probe and the one `tlmgr install`; failure carries
   the manual texmf-install recipe and the MiKTeX Portable
-  fallback.
+  fallback. `probe` keeps its one line: the core returns
+  `(file, found)` pairs, the Python name a dict.
 - `standalone.py`: `fence_to_tikz` (`mermaid`|`chart`, the chart
   body may be a preset path), `wrap_standalone` (minimal
   `[tikz,border=5pt]{standalone}` plus the `tex_requirements` set
@@ -559,23 +629,27 @@ CLI, MCP, and headsproof alike.
   write `fig.tex`, drive `compile_pdf`) are all `_core` calls
   since stage R3. MCP gets the source only (`standalone_figure`),
   never the binary.
-- `cli.py`: since stage R4 a 167-line shim over `src/cli.rs`. The
+- `cli.py`: since stage R4 a ~160-line shim over `src/cli.rs`. The
   argument tree (`build weave layout check templates template
   skeletons skeleton flowchart barchart lineplot standalone skills
-  version help`, plus `skills list|show|install`), the subcommand
-  bodies and their output are the crate's: `_core.cli_main(argv)` is
-  the same `pub fn run` the native `[[bin]] ikat` calls, so the wheel
-  and the binary cannot drift. Two hosts, one seam — `CliIo` is
-  process stdio for the binary, `sys.stdout`/`sys.stderr`/`sys.stdin`
-  for the extension module. Plot commands take a JSON payload (file or
-  stdin) with an optional `--legend` override. Stdio is UTF-8 either
-  way: `cli.py` reconfigures the Python streams, `src/console.rs` writes
-  `WriteConsoleW` on a Windows console. The shim keeps three things
-  Python still owns — the UTF-8 stdio fix, `build_parser()` (the
-  argparse *view* of `_core.cli_spec()`, generated from the clap tree
-  for the R0 help fixture and the skill drift tests), and `ikat help`,
-  whose registry JSON comes from `src/registry.rs` (the native
-  binary's `ikat help --json` calls the same `cli::tool_definitions_json()`).
+  version help`, plus `skills list|show|install`, plus `mcp` in an
+  `mcp` build), the subcommand bodies and their output are the crate's:
+  `_core.cli_main(argv)` is the same `pub fn run` the native
+  `[[bin]] ikat` calls, so the wheel and the binary cannot drift. Two
+  hosts, one seam — `CliIo` is process stdio for the binary,
+  `sys.stdout`/`sys.stderr`/`sys.stdin` for the extension module. Plot
+  commands take a JSON payload (file or stdin) with an optional
+  `--legend` override. Stdio is UTF-8 either way: `cli.py` reconfigures
+  the Python streams, `src/console.rs` writes `WriteConsoleW` on a
+  Windows console. The shim keeps three things Python still owns — the
+  UTF-8 stdio fix, `build_parser()` (the argparse *view* of
+  `_core.cli_spec()`, generated from the clap tree for the R0 help
+  fixture and the skill drift tests), and `ikat help`, whose registry
+  JSON comes from `src/registry.rs` (the native binary's
+  `ikat help --json` calls the same `cli::tool_definitions_json()`).
+  `ikat mcp` is a `#[cfg(feature = "mcp")]` verb and the wheel is built
+  without that feature, so the pip CLI's tree — and the `cli_help.txt`
+  fixture rendered from it — is unchanged.
 - `registry.py`: the view of `TOOL_REGISTRY` — the 14 agent tools as
   data. The table itself is Rust since stage R5 (`src/registry.rs`:
   specs as serde data, `schemars` argument schemas from typed structs,
@@ -583,15 +657,17 @@ CLI, MCP, and headsproof alike.
   `execute_tool(name, arguments)` is `_core.call_tool` and
   `llm_tool_definitions()` is the Rust rendering. One source of truth;
   the MCP server renders from it and the drift tests pin the skills to
-  it.
+  it. The 15 callables are one factory over the same specs (stage R6),
+  so a tool cannot exist in the schema and not in the module.
 - `mcp_server.py`: ~100 lines of FastMCP transport glue over
   `_core.registry_json()`: signatures, docstrings, return types and
   annotations are rebuilt per spec, and every call routes through
   `_core.call_tool`; the four bundled skill packs serve as `skill://…`
   resources. The surface tests pin the tool list, the schema fidelity,
   the annotations, and every command/tool/API name the skills teach —
-  the skill files cannot rot. `tests/test_mcp_stdio.py` drives the
-  server over a real stdio session.
+  the skill files cannot rot. `tests/test_mcp_stdio.py` drives this
+  server over a real stdio session; `tests/cli_binary.rs` speaks MCP to
+  `ikat mcp` in an `mcp` build.
 
 ## 5. Spanning model
 
@@ -667,29 +743,42 @@ Errors are `src/error.rs::Error { msg, line, col, echo }`
   caret is never a failure, only missing precision.
 - `echo` is the offending source text — raw lines (indent
   kept) so carets align under it.
-- The PyO3 boundary carries the Display string unchanged
-  (exception type still `ValueError`); the host is the only layer
-  that sees paths, and `src/error.rs::with_file` (reached through
-  `document.with_file`) upgrades the error to `file:line: message`
-  (template/skeleton lines resolve against the head file,
-  everything else against the md; line-less errors become
-  `path: message`). The CLI prints the rendering verbatim; MCP
-  returns it as the error text.
+- The Display string crosses the PyO3 boundary unchanged; the
+  *class* is decided once, by `src/error.rs::ErrorKind` (stage R6):
+  `Data` → `ValueError`, `Compile` → `CompileError` (a
+  `RuntimeError`), `Skill` → `SkillNotFound` (a `KeyError`),
+  `NotFound` → `FileNotFoundError`, `Io` → `OSError`. The two named
+  classes are `create_exception!` types exported from `_core` and
+  re-exported at their historical paths (`ikat.compile.CompileError`,
+  `ikat.skills.SkillNotFound`), so `except CompileError` and
+  `pytest.raises(...)` clauses are unchanged and no Python wrapper
+  re-wraps a Rust marker. The class never changes the text: the CLI
+  prints the rendering verbatim, MCP returns it as the error text.
+- The host is the only layer that sees paths, and
+  `src/error.rs::with_file` (reached through `document.with_file`)
+  upgrades the error to `file:line: message` (template/skeleton lines
+  resolve against the head file, everything else against the md;
+  line-less errors become `path: message`).
 
 ## 8. Testing and CI
 
-Four layers: `cargo test` (unit + golden-paper byte parity +
-spike diffs), pytest (end-to-end weaves, surface pinning, float/
-skeleton/template suites), compile proofs (`plotproof`,
-`floatsproof`, `headsproof`, `skelproof`, `tectproof` — each
-compiles real TeX and verifies PDF content, not just exit codes),
-and the showcase paper (`examples/ikat-paper/`, a 7-page paper
-about ikat built by ikat: the release demo and the composition
-proof). `.github/workflows/ci.yml` runs cargo + pytest on
+Five layers: `cargo test` (unit + golden-paper byte parity +
+spike diffs + the native binary's end-to-end runs, including MCP
+`initialize`/`tools/list` over stdio in an `mcp` build), pytest
+(end-to-end weaves, surface pinning, float/skeleton/template suites,
+and `tests/test_error_classes.py` for the exception classes), compile
+proofs (`plotproof`, `floatsproof`, `headsproof`, `skelproof`,
+`tectproof` — each compiles real TeX and verifies PDF content, not just
+exit codes), and the showcase paper (`examples/ikat-paper/`, a 7-page
+paper about ikat built by ikat: the release demo and the composition
+proof). `tests/fixtures/port/` is the fifth: the R0 oracle that
+recorded the Python layer's bytes before the port and still diffs
+`generate.py --check` (11/11) against the Rust implementation.
+`.github/workflows/ci.yml` runs cargo + pytest on
 ubuntu/windows/macos and rebuilds the demo + showcase on real
 TeX Live, failing on any undefined citation. `release.yml` gates
-tags on version equality and publishes PyPI wheels + crates.io
-in parallel.
+tags on version equality and publishes PyPI wheels, crates.io and the
+native binaries (`--features cli,mcp`) in parallel.
 
 ## 9. Roadmap
 
@@ -707,6 +796,9 @@ Phase G — 0.9.0), auto-layout (M7.1, Phase H — 0.9.2/0.10.0).
 After them: author front matter + opt-in collapse (M7.10/
 M7.10b — 0.10.14/0.10.15), the Linux-gated tectonic embed
 CI-exercised on ubuntu (0.11.1), and texres as the third engine
-via its binary cascade (0.11.2). No open milestones; the next
-engine step (in-memory texres embed) is analyzed in the
-ROADMAP watch item.
+via its binary cascade (0.11.2). The Rust port (`docs/PORT-TO-RUST.md`,
+stages R0–R6 — 0.14.0 → 0.20.0) then moved every computable rule into
+`src/` and left Python as the binding described in §4; R6 closed with
+the error classes in Rust, the Python leftovers gone and `ikat mcp` in
+the native binary. No open milestones; the next engine step (in-memory
+texres embed) is analyzed in the ROADMAP watch item.

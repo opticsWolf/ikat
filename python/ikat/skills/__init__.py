@@ -1,13 +1,17 @@
 """Agent skill packs bundled with ikat (ikat, ikat-api, ikat-cli, ikat-mcp).
 
-The SKILL.md text, its frontmatter parsing and — since stage R3 — the
-install copy loop live in Rust (`src/skills.rs`, embedded with
-`include_str!`). This module keeps the names, the `SkillNotFound` class
-and the destinations policy. `mcp_server` serves each pack as a
-`skill://ikat*` resource, so an MCP-only host can read the guides
-without a repo checkout. The drift tests in tests/test_surface.py read
-them through the same path an installed release uses — and pin every
-taught tool/command to the live surfaces.
+The SKILL.md text, its frontmatter parsing and the install copy loop
+live in Rust (`src/skills.rs`, embedded with `include_str!`). This
+module keeps the names, the destinations policy and the `InstallResult`
+shape. `mcp_server` serves each pack as a `skill://ikat*` resource, so an
+MCP-only host can read the guides without a repo checkout. The drift
+tests in tests/test_surface.py read them through the same path an
+installed release uses — and pin every taught tool/command to the live
+surfaces.
+
+`SkillNotFound` — a `KeyError`, created by pyo3 in `src/error.rs`
+(stage R6) — is what the core raises for an unknown name; the CLI asks
+`default_destinations` at run time, so that name stays Python.
 """
 
 from __future__ import annotations
@@ -16,42 +20,30 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from .._core import skill_description as _skill_description
+from .._core import SkillNotFound, skill_description, skill_text
 from .._core import skill_destinations as _skill_destinations
 from .._core import skill_names as _skill_names
-from .._core import skill_text as _skill_text
 from .._core import skills_install as _skills_install
 
 #: Every skill shipped in the wheel, sorted for stable CLI/resource order.
 SKILL_NAMES = tuple(_skill_names())
 
-
-class SkillNotFound(KeyError):
-    """Raised when a name does not identify a bundled skill."""
+__all__ = [
+    "SKILL_NAMES",
+    "InstallResult",
+    "SkillNotFound",
+    "default_destinations",
+    "install",
+    "iter_skills",
+    "skill_description",
+    "skill_names",
+    "skill_text",
+]
 
 
 def skill_names() -> tuple[str, ...]:
     """Names of the skill packs this distribution ships."""
     return SKILL_NAMES
-
-
-def skill_text(name: str) -> str:
-    """Return one bundled SKILL.md verbatim."""
-    try:
-        return _skill_text(name)
-    except KeyError as e:
-        raise SkillNotFound(e.args[0]) from None
-
-
-def skill_description(name: str) -> str:
-    """Frontmatter trigger description for one skill.
-
-    The description is what a harness reads before loading the full
-    file, so a missing one is a packaging bug rather than an empty
-    string. A frontmatter `name` that disagrees with the directory is
-    likewise a packaging bug. Both are `ValueError`s from the core.
-    """
-    return _skill_description(name)
 
 
 def iter_skills() -> Iterator[tuple[str, str]]:
@@ -74,10 +66,10 @@ def default_destinations(*, project: bool = False) -> tuple[Path, ...]:
     Personal installs go to Claude Code, OpenCode, pi's user skills
     directory, and the portable Agent Skills location; ``project=True``
     targets the project-local equivalents. The policy lives in
-    `src/skills.rs` since stage R4 (the native binary needs it too);
-    this name stays Python so callers — and the CLI, which asks it at
-    run time — keep the seam. Anything else (a custom harness) takes an
-    explicit ``--dest``.
+    `src/skills.rs` (the native binary needs it too); this name stays
+    Python so callers — and the CLI, which asks it at run time — keep
+    the seam. Anything else (a custom harness) takes an explicit
+    ``--dest``.
     """
     return tuple(Path(p) for p in _skill_destinations(project))
 
@@ -94,21 +86,5 @@ def install(
     so a re-run never clobbers local edits by accident.
     """
     selected = list(names) if names else None
-    try:
-        copied = _skills_install(str(destination), selected, force)
-    except KeyError as e:
-        raise SkillNotFound(e.args[0]) from None
+    copied = _skills_install(str(destination), selected, force)
     return [InstallResult(Path(path), status) for path, status in copied]
-
-
-__all__ = [
-    "SKILL_NAMES",
-    "InstallResult",
-    "SkillNotFound",
-    "default_destinations",
-    "install",
-    "iter_skills",
-    "skill_description",
-    "skill_names",
-    "skill_text",
-]
