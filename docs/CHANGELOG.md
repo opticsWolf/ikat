@@ -7,6 +7,72 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
+## Unreleased — R3: host I/O
+
+Stage R3 of the Rust port (`docs/PORT-TO-RUST.md`, decision 5): the
+filesystem and the processes move into the crate, so "Rust never
+touches the filesystem" is replaced by "Rust owns the filesystem it was
+given" (`docs/ARCHITECTURE.md` §1). No output changes — the R0
+fixtures in `tests/fixtures/port/` are byte-identical, `ikat-paper`
+weaves the same `.tex` byte-for-byte, and every Python name survives as
+a one-line delegation. Version untouched; the phase bump lands with the
+merge.
+
+- **Compiler driver** (new `src/compile.rs`): `compile_pdf` with the
+  pdflatex/bibtex ladder, the 600/120/900 s timeouts, the PDF-exists
+  check written once, and the tectonic/texres cascades — all
+  `std::process::Command`. Executables resolve through `PATH` +
+  `PATHEXT`, so `tlmgr.bat`/`latexmk.bat` are found as paths (a bare
+  `tlmgr` is a WinError 2 on Windows); output is captured on reader
+  threads so a chatty engine cannot deadlock on a full pipe, and a
+  timeout kills the child. `python/ikat/compile.py` keeps
+  `CompileError` — the wrapper re-raises it from the core's
+  distinguishable `CompileFailed` marker — and `tex_for_tectonic` as a
+  delegation.
+- **texenv into `compile.rs`**: `needs`, `probe` (one `kpsewhich` call,
+  basename match), `check` and `ensure` (one `tlmgr install`, sorted
+  packages, re-probe, manual-hint fallbacks) return the same report
+  dicts in the same key order. `python/ikat/texenv.py` is four
+  delegations; `MANUAL_HINT` has one copy, in Rust.
+- **Document host layer** (new `src/document.rs`): `build_from_paths`
+  path resolution, `[template] preamble_file`/`skeleton` reads,
+  `_resolve_local_figures` (stat + format check + `#page=N`),
+  `_pdf_page_count` on `flate2` instead of `zlib`, and the
+  `with_file` attribution that used to wrap the call in Python. Reads
+  keep `Path.read_text` semantics (strict UTF-8, universal newlines);
+  errors keep their Python classes (`FileNotFoundError`/`OSError`/
+  `ValueError`/`KeyError`). New dependency: `flate2` (the only
+  unavoidable one per §8).
+- **`build_paths` is a public Rust entry** (`lib.rs`, no Python
+  needed) with `BuildSpec`/`BuildResult`/`DiagramEntry` re-exported, so
+  stage R4's native binary calls it directly. `tests/build_paths.rs`
+  builds documents from files on disk, resolves a local figure, reads a
+  head file and checks an attributed error — all without the `python`
+  feature.
+- **`tex_for_tectonic` post-pass deleted**: the inputenc line's owner
+  is `doc::tex_for_tectonic`, next to the preamble that emits it;
+  `src/compile.rs` asks for the variant and `compile.py` never edits
+  Rust output again (ARCHITECTURE §1 now says so).
+- **`compile_standalone`, `preset.load_preset`, `skills.install` into
+  Rust**: the standalone mkdir/write/compile, the preset path probe and
+  read (it never raises on a 300-char JSON probe), and the skill copy
+  loop (marker check, `installed`/`skipped`/`updated`, `~` expansion).
+  `fence_to_tikz("chart", body)` reads a path again, the behaviour R1
+  dropped — it calls the same `load_preset` rule, not a copy.
+- **Test seams**: the four monkeypatched seams (`test_core.py`,
+  `test_surface.py`, `test_texenv.py`, `test_standalone.py`) and the
+  engine-passthrough test now put a fake executable first on `PATH`
+  (`tests/fake_tex.py`: a `.bat` shim on Windows, `#!/bin/sh`
+  elsewhere, recording its argv), because patching `shutil.which` /
+  `subprocess.run` no longer reaches the code.
+- **Tests**: `cargo test` 355 passed / 1 ignored without the `python`
+  feature and with it, plus 4 integration tests; `pytest` 177 passed /
+  0 skipped. `generate.py --check` 11/11 `ok`, no fixture regenerated;
+  `examples/headsproof.py`, `examples/standalone/proofs.py` and
+  `examples/ikat-paper/build.py` green; the showcase `.tex` is
+  byte-identical (24608 bytes, md5 `d260d46f…`) and the PDF keeps its
+  7 pages.
+
 ## v0.16.0 — R2: data models and assets
 
 Stage R2 of the Rust port (`docs/PORT-TO-RUST.md`, decisions 3 and 4):
