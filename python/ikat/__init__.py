@@ -6,6 +6,10 @@ this package only models documents and drives tools.
 """
 
 from ._core import (
+    # One source of truth: `env!("CARGO_PKG_VERSION")`, exported by the
+    # extension module. `registry.version()` and `ikat version` read it
+    # from here, so no Python literal can drift from Cargo.toml.
+    __version__,
     barchart_to_tikz,
     bib_keys,
     bib_safe,
@@ -41,8 +45,6 @@ from .pipeline import (
 from .texenv import check as check_tex_env
 from .texenv import ensure as ensure_tex_packages
 from .texenv import needs as tex_package_needs
-
-__version__ = "0.13.6"
 
 __all__ = [
     "BuildResult",

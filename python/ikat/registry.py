@@ -239,7 +239,7 @@ def get_skeleton(name: str) -> dict:
 
 
 def version() -> str:
-    """ikat version."""
+    """ikat version — `_core.__version__`, i.e. Cargo.toml's."""
     return __version__
 
 

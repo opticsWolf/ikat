@@ -298,6 +298,9 @@ fn compile_tectonic_pdf(tex: &str) -> PyResult<Vec<u8>> {
 #[cfg(feature = "python")]
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    // Version lives in Cargo.toml only: the Python package and the
+    // registry read it from here instead of restating it.
+    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_function(wrap_pyfunction!(flowchart_to_tikz, m)?)?;
     m.add_function(wrap_pyfunction!(barchart_to_tikz, m)?)?;
     m.add_function(wrap_pyfunction!(lineplot_to_tikz, m)?)?;
