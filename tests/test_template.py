@@ -86,7 +86,7 @@ def test_presets_cover_library():
 
 def test_all_heads_weave_with_guards():
     # D.2: every shipped head weaves a section-bearing doc with
-    # guards on (needspace auto-added, no titlesec trip).
+    # guards on (flow guards spliced in, no titlesec trip).
     from ikat import build_document
 
     md = "# T\n\n## 1. Intro\n\nBody.\n"
@@ -95,9 +95,15 @@ def test_all_heads_weave_with_guards():
             continue
         head = template_path(name).read_text(encoding="utf-8")
         r = build_document(md, "", _spec(preamble_override=head))
-        assert "\\needspace{3\\baselineskip}" in r.tex, name
+        assert "\\ikatkeep{3\\baselineskip}" in r.tex, name
         # rsplit: some heads MENTION \begin{document} in comments.
-        assert "\\usepackage{needspace}" in r.tex.rsplit("\\begin{document}", 1)[0], name
+        pre = r.tex.rsplit("\\begin{document}", 1)[0]
+        assert "\\providecommand\\ikatkeep[1]{" in pre, name
+        assert "\\raggedbottom" in pre, name
+        assert "\\widowpenalty=\\@M" in pre, name
+        # No needspace package any more: the reservation measures
+        # with \pagegoal/\pagetotal instead of reserving rubber glue.
+        assert "needspace" not in r.tex.replace("needspace guards", ""), name
 
 
 def test_cli_check_surfaces_titlesec(tmp_path, capsys):

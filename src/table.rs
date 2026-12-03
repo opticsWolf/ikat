@@ -94,6 +94,16 @@ const PAD_CM: [f64; 3] = [0.25, 0.15, 0.12];
 pub(crate) const ARRAY_STRETCH: f64 = 1.12;
 const ROW_AIR_TEX: &str = "1pt";
 const ROW_AIR_CM: f64 = 0.04;
+/// Air between a caption and the rule it faces: below a top caption,
+/// above a bottom one. The caption sits inside the float's
+/// `minipage`, so the class's own `\abovecaptionskip` /
+/// `\belowcaptionskip` cannot be trusted for the gap: `article` puts
+/// 10pt *above* the caption and 0pt below it, which sets a top
+/// caption straight on the `\hline` (measured 0pt of air in the
+/// showcase), while IEEEtran reverses the two for tables. Zero both
+/// inside the box and place the gap here, on the side that faces the
+/// table, and every class lands within a point of the others.
+const CAPTION_GAP_TEX: &str = "\\vspace{0.75\\baselineskip}";
 /// Chunk-split margin: the wrapped-line model averages a row, but
 /// one long word pushes a row a line over, and an under-estimated
 /// chunk is not a cosmetic miss — LaTeX prints `Float too large
@@ -918,9 +928,17 @@ pub fn table_block(
         // float.
         lines.push("\\centering".to_string());
         lines.push(format!("\\begin{{minipage}}{{{w}}}"));
+        // Caption spacing is ours, not the class's (see
+        // `CAPTION_GAP_TEX`): both skips are zeroed inside the box —
+        // a local `\setlength`, so the figure captions elsewhere are
+        // untouched — and the gap goes on the side that faces the
+        // table.
+        lines.push("\\setlength{\\abovecaptionskip}{0pt}".to_string());
+        lines.push("\\setlength{\\belowcaptionskip}{0pt}".to_string());
         let cont = if ci > 0 { " (continued)" } else { "" };
         if caption_top {
             lines.push(caption(cont));
+            lines.push(CAPTION_GAP_TEX.to_string());
         }
         // One size step per level plus a small, fixed amount of
         // breathing room — `\arraystretch` opens the rows,
@@ -961,6 +979,7 @@ pub fn table_block(
         lines.push("\\end{tabularx}".to_string());
         lines.push("}".to_string());
         if !caption_top {
+            lines.push(CAPTION_GAP_TEX.to_string());
             lines.push(caption(cont));
         }
         lines.push("\\end{minipage}".to_string());
@@ -1465,6 +1484,56 @@ mod tests {
         assert!(needs.barrier);
         assert!(got.contains("\\begin{landscape}"), "landscape page: {got}");
         assert!(got.contains("\\begin{table*}[p]"), "own page: {got}");
+    }
+
+    #[test]
+    fn top_caption_gets_air_between_caption_and_rule() {
+        // A top caption sits inside the float's minipage, where the
+        // class's `\belowcaptionskip` (0pt in article) would leave it
+        // on the first `\hline`. Both class skips are zeroed and the
+        // gap is explicit, on the side that faces the table.
+        let rows = ["| A | B |".to_string(), "|--|--|".to_string(), "| 1 | 2 |".to_string()];
+        let (got, _, _) = block(&rows, "C.", Span::Column, Pos::Top, None, false, false);
+        assert_eq!(got.matches("\\setlength{\\abovecaptionskip}{0pt}").count(), 1, "{got}");
+        assert_eq!(got.matches("\\setlength{\\belowcaptionskip}{0pt}").count(), 1, "{got}");
+        let cap = got.find("\\caption{").expect("caption");
+        let gap = got.find("\\vspace{0.75\\baselineskip}").expect("caption gap");
+        let tab = got.find("\\begin{tabularx}").expect("table");
+        assert!(cap < gap && gap < tab, "gap between caption and rule: {got}");
+        assert_eq!(got.matches("\\vspace{0.75\\baselineskip}").count(), 1, "{got}");
+        // The skips are set before the caption, so `\@makecaption`
+        // sees them; the gap follows the caption.
+        let aboveskip = got.find("\\setlength{\\abovecaptionskip}{0pt}").unwrap();
+        assert!(aboveskip < cap, "{got}");
+        // A split table keeps one caption per chunk, each with its gap.
+        let rows = tall_rows(
+            120,
+            "TMM is fast and accurate in loop, so growth costs a few thousand exact evaluations per island and every one of them is exact",
+        );
+        let (split, _, _) = block(&rows, "Big.", Span::Column, Pos::Top, None, false, true);
+        let caps = split.matches("\\caption{").count();
+        assert!(caps >= 2, "split into chunks: {caps}");
+        assert_eq!(split.matches("\\vspace{0.75\\baselineskip}").count(), caps, "{split}");
+    }
+
+    #[test]
+    fn bottom_caption_gets_air_above_it() {
+        // With `captionpos=bottom` the gap faces upward: table, air,
+        // caption — and nothing extra below the caption, so the
+        // float's own `\textfloatsep` still governs the text gap.
+        let rows = ["| A | B |".to_string(), "|--|--|".to_string(), "| 1 | 2 |".to_string()];
+        let mut notes = Vec::new();
+        let (got, _) = table_block(
+            &rows, "C.", None, None, Span::Column, Pos::Top, false, None,
+            TableFit::default(), false, 7.0, false, &mut notes, 4,
+        )
+        .unwrap();
+        let tab = got.find("\\end{tabularx}").expect("table");
+        let gap = got.find("\\vspace{0.75\\baselineskip}").expect("caption gap");
+        let cap = got.find("\\caption{").expect("caption");
+        assert!(tab < gap && gap < cap, "gap above the caption: {got}");
+        assert_eq!(got.matches("\\vspace{0.75\\baselineskip}").count(), 1, "{got}");
+        assert!(got.contains("\\setlength{\\belowcaptionskip}{0pt}"), "{got}");
     }
 
     #[test]

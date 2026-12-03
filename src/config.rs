@@ -309,17 +309,42 @@ pub struct Template {
     pub skeleton: String,
 }
 
-/// `[typography]` table: keep-with-next guards against stranded
-/// headings. A heading at a column/page bottom with its paragraph
-/// starting on the next one is a layout bug ikat makes structurally
-/// impossible — LaTeX's `\@afterheading` only partly prevents it
-/// (floats and two-column balancing defeat it), so the guards are
-/// explicit. Default ON: this is a bugfix, not a style choice.
+/// `[typography]` table: text-flow guards. Three shipped defects,
+/// three guards — all of them invisible in a default weave but
+/// visible the moment a column has to absorb slack:
+///
+/// * **No void under a heading.** A two-column class forces
+///   `\flushbottom`, so vertical justification stretches *every*
+///   rubber skip in the column — and when the column is short by more
+///   than the available stretch, the ratio is unbounded: the
+///   `\@startsection` afterskip (2.3ex plus .2ex) turned into a 50pt
+///   void under a heading. `\raggedbottom` (in an `\AtBeginDocument`
+///   hook, after the class has issued its own) removes the demand:
+///   columns end where their text ends.
+/// * **No stranded first/last line.** `\widowpenalty` and
+///   `\clubpenalty` are set in the same hook (classes reset them at
+///   load: IEEEtran ships 1000, article 150) *and* `\@clubpenalty`
+///   is pinned — LaTeX's `\@afterheading` restores `\clubpenalty`
+///   from `\@clubpenalty` after the first paragraph of every
+///   section, which would otherwise undo the guard exactly where a
+///   stranding is most likely.
+/// * **Space after an in-text float.** `\intextsep` is pinned to
+///   one baseline with no shrink, so a `[h]`/`[H]` figure or table
+///   is separated from the text that follows by the same gap in
+///   every class (article 12pt±2, IEEEtran 0.85\baselineskip±0.2).
+/// * **No stretched headings.** A justified heading in a narrow
+///   column spreads its words across the measure ("Appendix:
+///   skeleton    token"); `\@hangfrom` is patched to set the heading
+///   ragged right wherever the class's own style left it justified.
+///   Centred headings (IEEEtran) and indented ones keep their style.
+///
+/// Default ON: these are bugfixes, not style choices.
 ///
 /// ```toml
 /// [typography]
-/// keep_with_next = true  # penalties + needspace before sections
-/// min_lines = 2         # body lines required after a heading
+/// keep_with_next = true  # flow guards: penalties + keep-with-next
+/// min_lines = 2          # body lines required after a heading
+/// ragged_bottom = true   # \raggedbottom: no stretch voids
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Typography {
@@ -327,6 +352,12 @@ pub struct Typography {
     pub keep_with_next: bool,
     #[serde(default = "min_two")]
     pub min_lines: i64,
+    /// Emit `\raggedbottom` with the guards. Off restores the
+    /// class's flush-bottom justification (journals that insist on
+    /// aligned columns) at the cost of the stretch voids this guard
+    /// exists to remove.
+    #[serde(default = "keep_true")]
+    pub ragged_bottom: bool,
 }
 
 fn keep_true() -> bool {
@@ -338,7 +369,7 @@ fn min_two() -> i64 {
 
 impl Default for Typography {
     fn default() -> Self {
-        Self { keep_with_next: true, min_lines: 2 }
+        Self { keep_with_next: true, min_lines: 2, ragged_bottom: true }
     }
 }
 
@@ -348,21 +379,82 @@ impl Typography {
     /// guards, so a default `[typography]` EMITS lines (unlike
     /// `[floats]`, whose defaults match LaTeX). Turning the guards
     /// off emits nothing — free breaks are already the default.
+    ///
+    /// The `\AtBeginDocument` hook is load-bearing: classes set
+    /// these knobs at load time, and `\document` itself copies
+    /// `\clubpenalty` into `\@clubpenalty` before the body runs.
     pub fn setup_lines(&self) -> Vec<String> {
         if !self.keep_with_next {
             return Vec::new();
         }
-        vec![
-            "\\clubpenalty=10000".to_string(),
-            "\\widowpenalty=10000".to_string(),
-        ]
+        let mut hook = String::from(
+            "\\AtBeginDocument{\\clubpenalty=\\@M\\widowpenalty=\\@M\
+             \\displaywidowpenalty=\\@M\\@clubpenalty=\\@M",
+        );
+        if self.ragged_bottom {
+            hook.push_str("\\raggedbottom");
+        }
+        // One baseline, no shrink: the gap cannot collapse under
+        // vertical justification, and it is class-independent.
+        hook.push_str("\\setlength{\\intextsep}{1\\baselineskip\\@plus.25\\baselineskip\\@minus\\z@}");
+        hook.push('}');
+        let mut lines = vec![
+            "\\makeatletter".to_string(),
+            format!("{KEEP_COMMAND}{BODY}"),
+            hook,
+        ];
+        lines.extend(heading_guard_lines());
+        lines.push("\\makeatother".to_string());
+        lines
     }
 
-    /// `\needspace` reservation before a heading: the heading plus
+    /// Keep-with-next reservation before a heading: the heading plus
     /// `min_lines` of body must fit, else the break comes first.
-    pub fn needspace_line(&self) -> String {
-        format!("\\needspace{{{}\\baselineskip}}", self.min_lines + 1)
+    ///
+    /// `\ikatkeep` measures `\pagegoal-\pagetotal` and forces the
+    /// break (`\penalty-\@M`) when the reservation does not fit. The
+    /// needspace package's polite `\penalty-100` bidding is not
+    /// enough under `\raggedbottom` (every free break costs the same
+    /// 0), and its reservation glue is rubber — the exact skip that
+    /// vertical justification blows up into a void. Measuring leaves
+    /// no glue behind.
+    pub fn keep_line(&self) -> String {
+        format!("\\ikatkeep{{{}\\baselineskip}}", self.min_lines + 1)
     }
+}
+
+/// The `\ikatkeep` definition, minus its name. One line: it rides a
+/// generated preamble and must read as a unit in a `.tex` diff. No
+/// `%` anywhere — a comment would eat the rest of the line, closing
+/// brace included.
+const BODY: &str = r"{\par\begingroup\setlength{\dimen@}{#1}\dimen@ii\pagegoal\advance\dimen@ii-\pagetotal\ifdim\dimen@>\dimen@ii \ifdim\dimen@ii>\z@ \vfil\fi \penalty-\@M \fi\endgroup}";
+const KEEP_COMMAND: &str = "\\providecommand\\ikatkeep[1]";
+
+/// Ragged-right section headings, wherever the class justifies them.
+///
+/// A justified heading in a narrow column spreads its words apart — the
+/// showcase's "6 Appendix: skeleton token contract" carried inter-word
+/// glue of -1561/1000 em, four to six times a normal space. `\@hangfrom`
+/// is the kernel hook `\@sect`/`\@ssect` call once per heading and it
+/// runs *after* the class's style hook, so `\leftskip` still shows what
+/// that style asked for: a centred heading (IEEEtran's `\centering`)
+/// has fil stretch there and is left alone, as is an indented one. Only
+/// a plain flush-left justified heading gets `\raggedright` — and with
+/// a fil `\rightskip` no short line costs badness, so TeX never picks a
+/// hyphenated break either.
+///
+/// Preamble-level, not `\AtBeginDocument`: a parameterized `\def`
+/// inside a hook argument needs doubled parameter signs, and the four
+/// shipped classes that use the kernel hook never redefine it at
+/// begin-document.
+fn heading_guard_lines() -> [String; 3] {
+    [
+        "\\let\\ikat@hangfrom\\@hangfrom".to_string(),
+        "\\def\\@hangfrom#1{\\ikat@hangfrom{#1}\\ikat@headstyle}".to_string(),
+        "\\def\\ikat@headstyle{\\ifnum\\gluestretchorder\\leftskip>\\z@\\else\
+         \\ifdim\\leftskip>\\z@\\else\\raggedright\\fi\\fi}"
+            .to_string(),
+    ]
 }
 
 /// `[floats]` table: document-wide float tuning. Fraction/counter
@@ -750,21 +842,86 @@ mod tests {
     fn typography_defaults_and_guards() {
         let t = Config::from_toml("").unwrap().typography;
         assert!(t.keep_with_next);
+        assert!(t.ragged_bottom);
         assert_eq!(t.min_lines, 2);
         let lines = t.setup_lines();
-        assert!(lines.contains(&"\\clubpenalty=10000".to_string()));
-        assert!(lines.contains(&"\\widowpenalty=10000".to_string()));
+        assert_eq!(lines.first().unwrap(), "\\makeatletter");
+        assert_eq!(lines.last().unwrap(), "\\makeatother");
+        // The hook carries every penalty, the pinned @clubpenalty
+        // (LaTeX restores clubpenalty from it after a heading) and
+        // no-shrink in-text float spacing.
+        let hook = lines.iter().find(|l| l.starts_with("\\AtBeginDocument")).unwrap();
+        for want in [
+            "\\clubpenalty=\\@M",
+            "\\widowpenalty=\\@M",
+            "\\displaywidowpenalty=\\@M",
+            "\\@clubpenalty=\\@M",
+            "\\raggedbottom",
+            "\\setlength{\\intextsep}{1\\baselineskip\\@plus.25\\baselineskip\\@minus\\z@}",
+        ] {
+            assert!(hook.contains(want), "hook lacks {want}: {hook}");
+        }
+        // `\ikatkeep` measures instead of reserving rubber glue.
+        let keep = lines.iter().find(|l| l.contains("ikatkeep")).unwrap();
+        assert!(keep.starts_with("\\providecommand\\ikatkeep[1]{"), "got: {keep}");
+        assert!(keep.contains("\\pagegoal") && keep.contains("\\penalty-\\@M"));
         // Off emits nothing: free breaks are already the default.
         let off = Config::from_toml("[typography]\nkeep_with_next = false\n").unwrap().typography;
         assert!(off.setup_lines().is_empty());
     }
 
     #[test]
-    fn needspace_scales_with_min_lines() {
+    fn ragged_bottom_is_a_kill_switch() {
+        let t = Config::from_toml("[typography]\nragged_bottom = false\n").unwrap().typography;
+        let lines = t.setup_lines();
+        let hook = lines.iter().find(|l| l.starts_with("\\AtBeginDocument")).unwrap();
+        assert!(!hook.contains("\\raggedbottom"), "got: {hook}");
+        // The rest of the guards still ship.
+        assert!(hook.contains("\\widowpenalty=\\@M"));
+        assert!(hook.contains("\\intextsep"));
+    }
+
+    #[test]
+    fn headings_are_ragged_only_where_the_class_justifies_them() {
+        let lines = Config::from_toml("").unwrap().typography.setup_lines();
+        let let_line = lines
+            .iter()
+            .position(|l| l == "\\let\\ikat@hangfrom\\@hangfrom")
+            .expect("heading hook captures the kernel macro");
+        // Patched after the class's style hook ran, so `\leftskip`
+        // still says what that style asked for. Parameter signs are
+        // single: the definition rides the preamble, not a hook
+        // argument.
+        assert_eq!(
+            lines[let_line + 1],
+            "\\def\\@hangfrom#1{\\ikat@hangfrom{#1}\\ikat@headstyle}"
+        );
+        // Centred (fil leftskip) and indented headings keep their
+        // style; only a plain flush-left one goes ragged.
+        let style = &lines[let_line + 2];
+        assert_eq!(
+            style,
+            "\\def\\ikat@headstyle{\\ifnum\\gluestretchorder\\leftskip>\\z@\\else\
+             \\ifdim\\leftskip>\\z@\\else\\raggedright\\fi\\fi}"
+        );
+        assert!(style.contains("\\raggedright"), "got: {style}");
+        // It rides the same `\makeatletter` block as the rest.
+        assert_eq!(lines.first().unwrap(), "\\makeatletter");
+        assert_eq!(lines.last().unwrap(), "\\makeatother");
+        // The kill switch removes it with everything else.
+        let off = Config::from_toml("[typography]\nkeep_with_next = false\n").unwrap().typography;
+        assert!(!off.setup_lines().iter().any(|l| l.contains("\\@hangfrom")));
+        // `ragged_bottom` is only about column bottoms.
+        let flat = Config::from_toml("[typography]\nragged_bottom = false\n").unwrap().typography;
+        assert!(flat.setup_lines().iter().any(|l| l.contains("\\@hangfrom")));
+    }
+
+    #[test]
+    fn keep_line_scales_with_min_lines() {
         let t = Config::from_toml("").unwrap().typography;
-        assert_eq!(t.needspace_line(), "\\needspace{3\\baselineskip}");
+        assert_eq!(t.keep_line(), "\\ikatkeep{3\\baselineskip}");
         let t4 = Config::from_toml("[typography]\nmin_lines = 4\n").unwrap().typography;
-        assert_eq!(t4.needspace_line(), "\\needspace{5\\baselineskip}");
+        assert_eq!(t4.keep_line(), "\\ikatkeep{5\\baselineskip}");
     }
 
     #[test]

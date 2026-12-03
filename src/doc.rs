@@ -706,6 +706,64 @@ pub fn validate_template(
     }
 }
 
+/// Flow guards for a preamble the build does not own (a template head
+/// or a whole-document skeleton): `[typography]` setup lines, unless
+/// the file already carries `\ikatkeep` (then it was written against
+/// these guards, and a second `\AtBeginDocument` hook would only add
+/// noise to the weave).
+fn flow_guards(cfg: &Config, tex: &str) -> Vec<String> {
+    if tex.contains("\\ikatkeep") {
+        return Vec::new();
+    }
+    cfg.typography.setup_lines()
+}
+
+/// Head text plus late preamble lines (float knobs, flow guards,
+/// auto-added packages). A head normally ends before
+/// `\begin{document}`, but one that ships the boundary itself must
+/// still receive them *inside* the preamble: `\AtBeginDocument` is
+/// empty by the time the body starts, and `\raggedbottom` /
+/// `\intextsep` must be in force before the first column is built.
+fn with_preamble_lines(head_tex: String, lines: &[String]) -> String {
+    if lines.is_empty() {
+        return head_tex;
+    }
+    let extra = lines.join("\n");
+    insert_before_document(&head_tex, &extra).unwrap_or_else(|| {
+        let mut out = head_tex;
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&extra);
+        out
+    })
+}
+
+/// Insert `extra` before the first *code* `\begin{document}` and
+/// return the result, or `None` when the text has none. Comments are
+/// skipped line by line: the shipped APS head documents REVTeX's
+/// `\begin{document}` scoping in a comment, and splicing into that
+/// line used to eat the comment block and break the document.
+fn insert_before_document(tex: &str, extra: &str) -> Option<String> {
+    let mut out = String::with_capacity(tex.len() + extra.len() + 2);
+    let mut inserted = false;
+    for line in tex.split_inclusive('\n') {
+        if !inserted && split_comment(line).0.contains("\\begin{document}") {
+            out.push_str(extra);
+            out.push('\n');
+            inserted = true;
+        }
+        out.push_str(line);
+    }
+    if !inserted {
+        return None;
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    Some(out)
+}
+
 /// Heuristic package scan for ARBITRARY `.tex` (user heads, pasted
 /// preambles): `\FloatBarrier` needs placeins, `[H]` needs float,
 /// `\needspace` needs needspace. The builder itself threads
@@ -1280,7 +1338,7 @@ pub fn convert(
                     needs.barrier = true;
                 }
                 if cfg.typography.keep_with_next {
-                    out.push(cfg.typography.needspace_line() + "\n");
+                    out.push(cfg.typography.keep_line() + "\n");
                 }
                 out.push(format!("\\section{{{}}}\n", inline(&head, keys, line)?));
             }
@@ -1292,7 +1350,7 @@ pub fn convert(
                     needs.barrier = true;
                 }
                 if cfg.typography.keep_with_next {
-                    out.push(cfg.typography.needspace_line() + "\n");
+                    out.push(cfg.typography.keep_line() + "\n");
                 }
                 out.push(format!("\\subsection{{{}}}\n", inline(&head, keys, line)?));
             }
@@ -1591,27 +1649,35 @@ pub fn build_document(md_text: &str, toml_src: &str, spec: &BuildSpec) -> Result
             &rest,
             &bib,
         )?;
-        // needspace auto-add (same rule as the override path): the
-        // body carries \needspace commands the builder emitted, so
-        // the package must be present whether or not the skeleton
-        // ships it. Additive only, right before \begin{document}.
+        // Preamble splice (same rule as the override path): the body
+        // carries `\ikatkeep` reservations the builder emitted, and
+        // the flow guards travel with them — a skeleton is a whole
+        // document, but it is still woven by ikat, so the text-flow
+        // fixes belong in it. `\usepackage{needspace}` stays for
+        // bodies that spell `\needspace` themselves. Additive only,
+        // right before \begin{document}; a skeleton that already
+        // carries `\ikatkeep` is left alone.
         let need_needspace = body.contains("\\needspace")
             && !crate::texenv::used_packages(&spec.skeleton).iter().any(|p| p == "needspace");
-        if !spec.preamble_append.is_empty() || need_needspace {
-            let Some(at) = rendered.find("\\begin{document}") else {
+        let mut guards = flow_guards(&cfg, &spec.skeleton);
+        if need_needspace {
+            guards.push("\\usepackage{needspace}".to_string());
+        }
+        if !spec.preamble_append.is_empty() || !guards.is_empty() {
+            let mut extra = spec.preamble_append.join("\n");
+            if !guards.is_empty() {
+                if !extra.is_empty() {
+                    extra.push('\n');
+                }
+                extra.push_str(&guards.join("\n"));
+            }
+            let Some(spliced) = insert_before_document(&rendered, &extra) else {
                 return Err(crate::error::Error::data(
                     "skeleton has no \\begin{document} for preamble_append",
                     String::new(),
                 ));
             };
-            let mut extra = spec.preamble_append.join("\n");
-            if need_needspace {
-                if !extra.is_empty() {
-                    extra.push('\n');
-                }
-                extra.push_str("\\usepackage{needspace}");
-            }
-            rendered.insert_str(at, &(extra + "\n"));
+            rendered = spliced;
         }
         return Ok(BuildResult {
             title,
@@ -1634,7 +1700,7 @@ pub fn build_document(md_text: &str, toml_src: &str, spec: &BuildSpec) -> Result
         generated.extend(tex_requirements(has_tikz, has_plots));
         generated.extend(needs.packages());
         generated.extend(cfg.floats.setup_lines());
-        generated.extend(cfg.typography.setup_lines());
+        generated.extend(flow_guards(&cfg, ""));
         if body.contains("\\needspace") {
             generated.push("\\usepackage{needspace}".to_string());
         }
@@ -1660,15 +1726,16 @@ pub fn build_document(md_text: &str, toml_src: &str, spec: &BuildSpec) -> Result
     } else {
         validate_template(&spec.preamble_override, &body, &needs)?;
         let author = author_front(spec)?;
-        let mut over = vec![render_override(&spec.preamble_override, &title, &author, &spec.title_thanks)];
-        over.extend(cfg.floats.setup_lines());
-        over.extend(cfg.typography.setup_lines());
+        let rendered =
+            render_override(&spec.preamble_override, &title, &author, &spec.title_thanks);
+        let mut late = cfg.floats.setup_lines();
+        late.extend(flow_guards(&cfg, &spec.preamble_override));
         if body.contains("\\needspace")
             && !crate::texenv::used_packages(&spec.preamble_override).iter().any(|p| p == "needspace")
         {
-            over.push("\\usepackage{needspace}".to_string());
+            late.push("\\usepackage{needspace}".to_string());
         }
-        over
+        vec![with_preamble_lines(rendered, &late)]
     };
     head.extend(spec.preamble_append.clone());
     head.extend(["\\begin{document}".to_string()]);
@@ -1884,17 +1951,105 @@ mod tests {
     }
 
     #[test]
-    fn needspace_auto_package_on_override() {
-        // Body needs needspace (guards on), head lacks it: the
-        // builder adds the package instead of failing.
+    fn flow_guards_ride_every_generated_preamble() {
         let mut s = spec();
         s.diagrams = vec![];
         s.table_captions = vec![];
+        let md = "# T\n\n## 1. Sec\n\nBody.\n";
+        let r = build_document(md, "", &s).unwrap();
+        let (head, body) = r.tex.split_once("\\begin{document}").unwrap();
+        assert!(head.contains("\\providecommand\\ikatkeep[1]{"), "head: {head}");
+        assert!(head.contains("\\raggedbottom"), "head: {head}");
+        assert!(head.contains("\\intextsep"), "head: {head}");
+        assert!(body.contains("\\ikatkeep{3\\baselineskip}"), "body: {body}");
+        // No needspace package any more: the reservation measures.
+        assert!(!head.contains("\\usepackage{needspace}"), "head: {head}");
+    }
+
+    #[test]
+    fn flow_guards_reach_template_heads_once() {
+        let mut s = spec();
+        s.diagrams = vec![];
+        s.table_captions = vec![];
+        let md = "# T\n\n## 1. Sec\n\nBody.\n";
         s.preamble_override = "\\documentclass{article}\n\\begin{document}\n".to_string();
+        let r = build_document(md, "", &s).unwrap();
+        let (head, body) = r.tex.split_once("\\begin{document}").unwrap();
+        assert_eq!(head.matches("\\providecommand\\ikatkeep").count(), 1, "head: {head}");
+        assert!(head.contains("\\raggedbottom"), "head: {head}");
+        assert!(body.contains("\\ikatkeep{3\\baselineskip}"), "body: {body}");
+        // A head that already carries the guards is left alone: no
+        // second hook, no second definition.
+        s.preamble_override = concat!(
+            "\\documentclass{article}\n",
+            "\\providecommand\\ikatkeep[1]{guard}\n",
+            "\\begin{document}\n"
+        )
+        .to_string();
+        let r2 = build_document(md, "", &s).unwrap();
+        let head2 = r2.tex.split_once("\\begin{document}").unwrap().0;
+        assert_eq!(head2.matches("\\providecommand\\ikatkeep").count(), 1, "head: {head2}");
+        assert!(!head2.contains("\\raggedbottom"), "head: {head2}");
+    }
+
+    #[test]
+    fn guards_skip_a_begin_document_in_a_comment() {
+        // The shipped APS head documents REVTeX's scoping with
+        // `\begin{document}` inside a comment line; splicing the
+        // guards into that comment broke the whole preamble.
+        let mut s = spec();
+        s.diagrams = vec![];
+        s.table_captions = vec![];
+        s.preamble_override = concat!(
+            "% text scoping: \\title and \\author ride \\begin{document}\n",
+            "\\documentclass{article}\n",
+            "\\begin{document}\n"
+        )
+        .to_string();
         let r = build_document("# T\n\n## 1. Sec\n\nBody.\n", "", &s).unwrap();
-        assert!(r.tex.contains("\\usepackage{needspace}"), "auto-added");
-        assert!(r.tex.contains("\\needspace{3\\baselineskip}"), "guard emitted");
-        assert!(r.tex.contains("\\clubpenalty=10000"), "penalties emitted");
+        let comment = r.tex.find("% text scoping").unwrap();
+        let guard = r.tex.find("\\providecommand\\ikatkeep").unwrap();
+        let boundary = r.tex.find("\n\\begin{document}\n").unwrap();
+        assert!(comment < guard, "guard landed inside the comment:\n{}", r.tex);
+        assert!(guard < boundary, "guard landed after the boundary:\n{}", r.tex);
+        assert!(
+            r.tex.contains("% text scoping: \\title and \\author ride \\begin{document}\n"),
+            "comment line was mangled:\n{}",
+            r.tex
+        );
+    }
+
+    #[test]
+    fn flow_guards_reach_skeletons() {
+        let mut s = spec();
+        s.diagrams = vec![];
+        s.table_captions = vec![];
+        s.bib_name = String::new();
+        s.skeleton = concat!(
+            "\\documentclass{article}\n",
+            "\\begin{document}\n{{body}}\n{{bibliography}}\n\\end{document}\n"
+        )
+        .to_string();
+        let r = build_document("# T\n\n## 1. Sec\n\nBody.\n", "", &s).unwrap();
+        let (head, body) = r.tex.split_once("\\begin{document}").unwrap();
+        assert!(head.contains("\\raggedbottom"), "skeleton head: {head}");
+        assert!(head.contains("\\providecommand\\ikatkeep"), "skeleton head: {head}");
+        assert!(body.contains("\\ikatkeep{3\\baselineskip}"), "body: {body}");
+    }
+
+    #[test]
+    fn typography_off_emits_no_guards() {
+        let mut s = spec();
+        s.diagrams = vec![];
+        s.table_captions = vec![];
+        let r = build_document(
+            "# T\n\n## 1. Sec\n\nBody.\n",
+            "[typography]\nkeep_with_next = false\n",
+            &s,
+        )
+        .unwrap();
+        assert!(!r.tex.contains("\\ikatkeep"), "tex: {}", r.tex);
+        assert!(!r.tex.contains("\\raggedbottom"), "tex: {}", r.tex);
     }
 
     #[test]
