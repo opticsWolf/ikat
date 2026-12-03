@@ -7,7 +7,7 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
-## Unreleased — R1: pure text layer
+## v0.15.0 — R1: pure text layer
 
 Stage R1 of the Rust port (`docs/PORT-TO-RUST.md`): the pure text
 layer moves out of Python. No output changes — the R0 fixtures in
