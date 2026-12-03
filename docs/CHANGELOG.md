@@ -7,7 +7,7 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
-## Unreleased — R4: native CLI binary
+## v0.18.0 — R4: native CLI binary
 
 Stage R4 of the Rust port (`docs/PORT-TO-RUST.md` §7, decision 2): the
 command line moves into the crate, so `ikat` is a real binary that runs
