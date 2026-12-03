@@ -11,6 +11,15 @@
 use pyo3::prelude::*;
 
 mod autolayout;
+// Stage R4: the command line. `main.rs` and `_core.cli_main` are both
+// this module's `run`, so the binary and the console script cannot
+// drift apart.
+#[cfg(feature = "cli")]
+pub mod cli;
+// The native binary's Windows console writers (stage R4): UTF-8 text on
+// a code-page terminal.
+#[cfg(all(feature = "cli", windows))]
+mod console;
 mod compile;
 mod config;
 mod doc;
@@ -644,6 +653,120 @@ fn skill_description(name: &str) -> PyResult<String> {
     skills::skill_description(name).map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
+/// `skills install` destinations when the caller names none.
+///
+/// The policy lives in `src/skills.rs` (the native binary needs it
+/// too); `ikat.skills.default_destinations` is this list of `Path`s,
+/// and the CLI asks *that* name at call time so tests can still
+/// monkeypatch it.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn skill_destinations(project: bool) -> Vec<String> {
+    skills::default_destinations(project)
+        .into_iter()
+        .map(|path| document::path_str(&path))
+        .collect()
+}
+
+// ── stage R4: the CLI under the Python host ────────────────────────
+//
+// `_core.cli_main` is the *same* `cli::run` the native binary calls;
+// only the stdio differs. Output goes through `sys.stdout`/
+// `sys.stderr` and stdin through `sys.stdin` (looked up per call), so
+// pytest's `capsys` and a monkeypatched `sys.stdin` keep working —
+// tests/test_surface.py's CLI half is unmodified by this stage.
+
+/// Python's stdio as a [`cli::CliIo`].
+#[cfg(all(feature = "python", feature = "cli"))]
+struct PyIo;
+
+#[cfg(all(feature = "python", feature = "cli"))]
+impl PyIo {
+    /// One `sys.<name>.write(text)`; errors are swallowed the way a
+    /// failing `print` inside a closed stream would end the process.
+    fn write(name: &str, text: &str) {
+        Python::attach(|py| {
+            let Ok(sys) = py.import("sys") else { return };
+            let Ok(stream) = sys.getattr(name) else { return };
+            let _ = stream.call_method1("write", (text,));
+        });
+    }
+}
+
+#[cfg(all(feature = "python", feature = "cli"))]
+impl cli::CliIo for PyIo {
+    fn out(&mut self, text: &str) {
+        Self::write("stdout", text);
+    }
+
+    fn err(&mut self, text: &str) {
+        Self::write("stderr", text);
+    }
+
+    fn read_stdin(&mut self) -> Result<String, String> {
+        Python::attach(|py| {
+            let sys = py.import("sys").map_err(|e| e.to_string())?;
+            let stdin = sys.getattr("stdin").map_err(|e| e.to_string())?;
+            let text = stdin.call_method0("read").map_err(|e| e.to_string())?;
+            text.extract::<String>().map_err(|e| e.to_string())
+        })
+    }
+
+    fn skill_destinations(&mut self, project: bool) -> Vec<std::path::PathBuf> {
+        Python::attach(|py| {
+            let fallback = crate::skills::default_destinations(project);
+            let Ok(module) = py.import("ikat.skills") else {
+                return fallback;
+            };
+            let kwargs = pyo3::types::PyDict::new(py);
+            if kwargs.set_item("project", project).is_err() {
+                return fallback;
+            }
+            let Ok(found) = module.call_method("default_destinations", (), Some(&kwargs)) else {
+                return fallback;
+            };
+            match found.extract::<Vec<std::path::PathBuf>>() {
+                Ok(paths) => paths,
+                Err(_) => fallback,
+            }
+        })
+    }
+}
+
+/// `ikat`'s command line, for the `pip install` console script.
+///
+/// Returns the process exit code; `python/ikat/cli.py` is
+/// `sys.exit(_core.cli_main(sys.argv[1:]))`.
+#[cfg(all(feature = "python", feature = "cli"))]
+#[pyfunction]
+fn cli_main(argv: Vec<String>) -> i32 {
+    cli::run_with(argv, &mut PyIo)
+}
+
+/// The clap argument tree as JSON: what `ikat.cli.build_parser()`
+/// renders into its argparse view (the R0 help fixture and the skill
+/// drift tests read argparse internals, so the shape has to match).
+#[cfg(all(feature = "python", feature = "cli"))]
+#[pyfunction]
+fn cli_spec() -> String {
+    cli::spec_json()
+}
+
+/// `ikat.cli._apply_authors`: the `--author`/`--affiliation`/
+/// `--author-affil` accumulation, which lives in `src/cli.rs` now.
+#[cfg(all(feature = "python", feature = "cli"))]
+#[pyfunction]
+fn cli_apply_authors(
+    spec: &mut model::BuildSpec,
+    author: Vec<String>,
+    affiliation: Vec<String>,
+    author_affil: Vec<String>,
+    authors_max: i64,
+) -> PyResult<()> {
+    cli::apply_authors(spec, &author, &affiliation, &author_affil, authors_max)
+        .map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
 /// ikat core (Rust): mermaid→TikZ, data→pgfplots, document config.
 #[cfg(feature = "python")]
 #[pymodule]
@@ -697,6 +820,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(skill_names, m)?)?;
     m.add_function(wrap_pyfunction!(skill_text, m)?)?;
     m.add_function(wrap_pyfunction!(skill_description, m)?)?;
+    m.add_function(wrap_pyfunction!(skill_destinations, m)?)?;
     // Stage R3: host I/O — documents, compiler, texenv, presets, skills.
     m.add("CompileFailed", m.py().get_type::<CompileFailed>())?;
     m.add_function(wrap_pyfunction!(build_from_paths, m)?)?;
@@ -711,6 +835,13 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(texenv_probe, m)?)?;
     m.add_function(wrap_pyfunction!(texenv_check, m)?)?;
     m.add_function(wrap_pyfunction!(texenv_ensure, m)?)?;
+    // Stage R4: the CLI, the same `cli::run` the native binary calls.
+    #[cfg(all(feature = "python", feature = "cli"))]
+    {
+        m.add_function(wrap_pyfunction!(cli_main, m)?)?;
+        m.add_function(wrap_pyfunction!(cli_spec, m)?)?;
+        m.add_function(wrap_pyfunction!(cli_apply_authors, m)?)?;
+    }
     #[cfg(all(feature = "tectonic", target_os = "linux"))]
     m.add_function(wrap_pyfunction!(compile_tectonic_pdf, m)?)?;
     Ok(())

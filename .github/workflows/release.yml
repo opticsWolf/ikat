@@ -46,6 +46,66 @@ jobs:
           name: dist-${{ matrix.os }}
           path: dist/
 
+  binaries:
+    # Stage R4: the same `cli::run` without a Python interpreter in
+    # reach, shipped next to the wheels so `npm`-free, `pip`-free hosts
+    # can still weave a document.
+    needs: check-tag
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the native binary
+        run: cargo build --release --features cli --bin ikat
+      - name: Smoke test
+        shell: bash
+        run: |
+          BIN=target/release/ikat
+          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          "$BIN" version
+          "$BIN" templates | head -3
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          TAG="${{ github.ref_name }}"
+          case "$RUNNER_OS" in
+            Windows) cp target/release/ikat.exe "dist/ikat-${TAG}-windows-x86_64.exe" ;;
+            macOS)   cp target/release/ikat "dist/ikat-${TAG}-macos-$(uname -m)" ;;
+            *)       cp target/release/ikat "dist/ikat-${TAG}-linux-x86_64" ;;
+          esac
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.os }}
+          path: dist/
+
+  binaries-release:
+    needs: binaries
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # attach the binaries to the tag's release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binaries-*
+          path: dist
+          merge-multiple: true
+      - name: Attach the binaries to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --title "$TAG" \
+                 --notes "Release ${TAG}: PyPI wheels/sdist and native \`ikat\` binaries."
+          gh release upload "$TAG" dist/* --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name'
+
   pypi-publish:
     needs: pypi-wheels
     runs-on: ubuntu-latest

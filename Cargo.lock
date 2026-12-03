@@ -1481,6 +1481,7 @@ dependencies = [
 name = "ikat"
 version = "0.17.0"
 dependencies = [
+ "clap",
  "flate2",
  "pulldown-cmark",
  "pyo3",

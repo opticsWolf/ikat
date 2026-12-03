@@ -179,6 +179,35 @@ fn expanduser(path: &Path) -> PathBuf {
     }
 }
 
+/// Harness skill directories used when the caller names none.
+///
+/// Personal installs go to Claude Code, OpenCode, pi's user skills
+/// directory and the portable Agent Skills location; `project` targets
+/// the project-local equivalents. The policy lives here so the native
+/// binary and the Python names (`ikat.skills.default_destinations`,
+/// which delegates) cannot disagree; anything else — a custom harness —
+/// takes an explicit `--dest`.
+pub fn default_destinations(project: bool) -> Vec<PathBuf> {
+    if project {
+        let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        return vec![
+            root.join(".claude").join("skills"),
+            root.join(".opencode").join("skills"),
+            root.join(".agents").join("skills"),
+        ];
+    }
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("~"));
+    vec![
+        home.join(".claude").join("skills"),
+        home.join(".config").join("opencode").join("skills"),
+        home.join(".pi").join("agent").join("skills"),
+        home.join(".agents").join("skills"),
+    ]
+}
+
 /// Validated, deduplicated skill-name selection (all when empty).
 fn selected(names: Option<&[String]>) -> Result<Vec<String>, HostError> {
     let Some(names) = names.filter(|names| !names.is_empty()) else {

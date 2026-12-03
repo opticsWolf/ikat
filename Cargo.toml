@@ -14,10 +14,20 @@ name = "_core"
 # `cdylib` is the extension module `maturin develop` installs.
 crate-type = ["cdylib", "rlib"]
 
+[[bin]]
+# Stage R4: the native CLI. `required-features` keeps a plain
+# `cargo test` / `cargo build` from needing clap at all.
+name = "ikat"
+path = "src/main.rs"
+required-features = ["cli"]
+
 [dependencies]
 # Optional since R0: the pure-Rust crate (and `cargo test`) never links
 # PyO3; the `python` feature turns on the extension-module build.
 pyo3 = { version = "0.29", optional = true }
+# The CLI argument tree (stage R4), behind the `cli` feature so wheel
+# builds that do not want the binary's dependency graph skip it.
+clap = { version = "4", optional = true, features = ["derive"] }
 # PDF page counting (stage R3): `document._pdf_page_count` inflated
 # streams with the stdlib `zlib`; `flate2` is the same job in Rust.
 flate2 = "1"
@@ -30,9 +40,16 @@ serde_json = "1"
 toml = "1"
 
 [dev-dependencies]
+# Integration tests build a `BuildSpec` and hand it to the binary as
+# `--spec` JSON, i.e. the same serde schema the library reads.
+serde_json = "1"
 
 [features]
 default = []
+# The `[[bin]] ikat` argument tree and its `pub fn run` entry. The
+# `python` build enables it too: `_core.cli_main` is the same `run`, so
+# the console script and the binary cannot drift.
+cli = ["dep:clap"]
 # The PyO3 extension module: `maturin develop` builds with this
 # (pyproject.toml `[tool.maturin] features`). `extension-module` lives
 # here, not in the dependency, so a plain `cargo test` links nothing

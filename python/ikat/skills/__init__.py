@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .._core import skill_description as _skill_description
+from .._core import skill_destinations as _skill_destinations
 from .._core import skill_names as _skill_names
 from .._core import skill_text as _skill_text
 from .._core import skills_install as _skills_install
@@ -72,16 +73,13 @@ def default_destinations(*, project: bool = False) -> tuple[Path, ...]:
 
     Personal installs go to Claude Code, OpenCode, pi's user skills
     directory, and the portable Agent Skills location; ``project=True``
-    targets the project-local equivalents. Anything else (a custom
-    harness) takes an explicit ``--dest``.
+    targets the project-local equivalents. The policy lives in
+    `src/skills.rs` since stage R4 (the native binary needs it too);
+    this name stays Python so callers — and the CLI, which asks it at
+    run time — keep the seam. Anything else (a custom harness) takes an
+    explicit ``--dest``.
     """
-    home = Path.home()
-    if project:
-        root = Path.cwd()
-        return (root / ".claude" / "skills", root / ".opencode" / "skills",
-                root / ".agents" / "skills")
-    return (home / ".claude" / "skills", home / ".config" / "opencode" / "skills",
-            home / ".pi" / "agent" / "skills", home / ".agents" / "skills")
+    return tuple(Path(p) for p in _skill_destinations(project))
 
 
 def install(

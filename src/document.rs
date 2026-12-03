@@ -177,6 +177,21 @@ pub fn as_posix(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// `Path.write_text(text, encoding="utf-8")`: UTF-8 bytes, and (on
+/// Windows) `\n` translated to the platform separator — what every
+/// Python caller of this path wrote, and what makes `ikat build`'s
+/// `.tex` byte-identical to `examples/ikat-paper/build.py`'s.
+pub fn write_text(path: &Path, text: &str) -> Result<(), HostError> {
+    let translated;
+    let bytes: &[u8] = if cfg!(windows) && text.contains('\n') {
+        translated = text.replace('\n', "\r\n");
+        translated.as_bytes()
+    } else {
+        text.as_bytes()
+    };
+    std::fs::write(path, bytes).map_err(|e| HostError::io(&e, path))
+}
+
 fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pattern).expect("static pattern"))
 }
