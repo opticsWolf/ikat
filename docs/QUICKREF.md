@@ -119,9 +119,17 @@ Every level emits its own small padding — `\arraystretch`,
 `\extrarowheight` 1pt, and `	abcolsep` 7pt / 4pt / 3pt — so rows
 breathe without turning airy, and the caption lives in a `minipage`
 of the table's own width so it wraps to the table instead of
-setting it. Long prose cells wrap (X columns); every decision lands
-in `BuildResult.notes`; the auto-layout notes name the opt-in
-(`compact_tables`) when a table sets tight at its declared span.
+setting it. Caption spacing is part of that shape, not the class's:
+both `\abovecaptionskip` and `\belowcaptionskip` are zeroed inside
+the box (local only) and one `\vspace{0.75\baselineskip}` sits
+between the caption and the rule it faces — below a top caption,
+above a bottom one. A class's convention cannot be trusted for that
+gap: `article` puts 10pt *above* a top caption and 0pt below it,
+which set the caption straight on the `\hline`, and IEEEtran swaps
+the two for tables. Long prose cells wrap (X columns); every
+decision lands in `BuildResult.notes`; the auto-layout notes name
+the opt-in (`compact_tables`) when a table sets tight at its
+declared span.
 `barrier_before_refs` (default off) flushes pending floats ahead
 of `\bibliography`: without it, end-queued floats spill into/past
 `References` (bio-medsea's Figs 7-14 landed after it). Opt-in so
@@ -267,8 +275,13 @@ before every section measures `\pagegoal-\pagetotal` and forces the
 break when the heading plus `min_lines` (2) body lines do not fit:
 no rubber glue, so no void, and it still holds under
 `\raggedbottom` (where needspace's `-100` bidding loses to a free
-break). Kill switches: `keep_with_next = false` (no guards, no
-reservation), `ragged_bottom = false` (class's flush bottom back).
+break). Section headings are set ragged right where the class
+justifies them: `\@hangfrom` (the kernel hook every `\@sect` runs
+after its style hook) appends `\raggedright` unless the style left
+`\leftskip` with stretch or an indent, so IEEEtran's centred
+headings and indented ones keep their style. Kill switches:
+`keep_with_next = false` (no guards, no reservation),
+`ragged_bottom = false` (class's flush bottom back).
 Never load `titlesec` under an IEEE class — it breaks sectioning and
 `ikat check` / `validate_template` reject it; the built-in guards
 are the replacement.

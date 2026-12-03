@@ -332,6 +332,11 @@ pub struct Template {
 ///   one baseline with no shrink, so a `[h]`/`[H]` figure or table
 ///   is separated from the text that follows by the same gap in
 ///   every class (article 12pt±2, IEEEtran 0.85\baselineskip±0.2).
+/// * **No stretched headings.** A justified heading in a narrow
+///   column spreads its words across the measure ("Appendix:
+///   skeleton    token"); `\@hangfrom` is patched to set the heading
+///   ragged right wherever the class's own style left it justified.
+///   Centred headings (IEEEtran) and indented ones keep their style.
 ///
 /// Default ON: these are bugfixes, not style choices.
 ///
@@ -393,12 +398,14 @@ impl Typography {
         // vertical justification, and it is class-independent.
         hook.push_str("\\setlength{\\intextsep}{1\\baselineskip\\@plus.25\\baselineskip\\@minus\\z@}");
         hook.push('}');
-        vec![
+        let mut lines = vec![
             "\\makeatletter".to_string(),
             format!("{KEEP_COMMAND}{BODY}"),
             hook,
-            "\\makeatother".to_string(),
-        ]
+        ];
+        lines.extend(heading_guard_lines());
+        lines.push("\\makeatother".to_string());
+        lines
     }
 
     /// Keep-with-next reservation before a heading: the heading plus
@@ -422,6 +429,33 @@ impl Typography {
 /// brace included.
 const BODY: &str = r"{\par\begingroup\setlength{\dimen@}{#1}\dimen@ii\pagegoal\advance\dimen@ii-\pagetotal\ifdim\dimen@>\dimen@ii \ifdim\dimen@ii>\z@ \vfil\fi \penalty-\@M \fi\endgroup}";
 const KEEP_COMMAND: &str = "\\providecommand\\ikatkeep[1]";
+
+/// Ragged-right section headings, wherever the class justifies them.
+///
+/// A justified heading in a narrow column spreads its words apart — the
+/// showcase's "6 Appendix: skeleton token contract" carried inter-word
+/// glue of -1561/1000 em, four to six times a normal space. `\@hangfrom`
+/// is the kernel hook `\@sect`/`\@ssect` call once per heading and it
+/// runs *after* the class's style hook, so `\leftskip` still shows what
+/// that style asked for: a centred heading (IEEEtran's `\centering`)
+/// has fil stretch there and is left alone, as is an indented one. Only
+/// a plain flush-left justified heading gets `\raggedright` — and with
+/// a fil `\rightskip` no short line costs badness, so TeX never picks a
+/// hyphenated break either.
+///
+/// Preamble-level, not `\AtBeginDocument`: a parameterized `\def`
+/// inside a hook argument needs doubled parameter signs, and the four
+/// shipped classes that use the kernel hook never redefine it at
+/// begin-document.
+fn heading_guard_lines() -> [String; 3] {
+    [
+        "\\let\\ikat@hangfrom\\@hangfrom".to_string(),
+        "\\def\\@hangfrom#1{\\ikat@hangfrom{#1}\\ikat@headstyle}".to_string(),
+        "\\def\\ikat@headstyle{\\ifnum\\gluestretchorder\\leftskip>\\z@\\else\
+         \\ifdim\\leftskip>\\z@\\else\\raggedright\\fi\\fi}"
+            .to_string(),
+    ]
+}
 
 /// `[floats]` table: document-wide float tuning. Fraction/counter
 /// lines are emitted into the preamble ONLY when they differ from
@@ -845,6 +879,41 @@ mod tests {
         // The rest of the guards still ship.
         assert!(hook.contains("\\widowpenalty=\\@M"));
         assert!(hook.contains("\\intextsep"));
+    }
+
+    #[test]
+    fn headings_are_ragged_only_where_the_class_justifies_them() {
+        let lines = Config::from_toml("").unwrap().typography.setup_lines();
+        let let_line = lines
+            .iter()
+            .position(|l| l == "\\let\\ikat@hangfrom\\@hangfrom")
+            .expect("heading hook captures the kernel macro");
+        // Patched after the class's style hook ran, so `\leftskip`
+        // still says what that style asked for. Parameter signs are
+        // single: the definition rides the preamble, not a hook
+        // argument.
+        assert_eq!(
+            lines[let_line + 1],
+            "\\def\\@hangfrom#1{\\ikat@hangfrom{#1}\\ikat@headstyle}"
+        );
+        // Centred (fil leftskip) and indented headings keep their
+        // style; only a plain flush-left one goes ragged.
+        let style = &lines[let_line + 2];
+        assert_eq!(
+            style,
+            "\\def\\ikat@headstyle{\\ifnum\\gluestretchorder\\leftskip>\\z@\\else\
+             \\ifdim\\leftskip>\\z@\\else\\raggedright\\fi\\fi}"
+        );
+        assert!(style.contains("\\raggedright"), "got: {style}");
+        // It rides the same `\makeatletter` block as the rest.
+        assert_eq!(lines.first().unwrap(), "\\makeatletter");
+        assert_eq!(lines.last().unwrap(), "\\makeatother");
+        // The kill switch removes it with everything else.
+        let off = Config::from_toml("[typography]\nkeep_with_next = false\n").unwrap().typography;
+        assert!(!off.setup_lines().iter().any(|l| l.contains("\\@hangfrom")));
+        // `ragged_bottom` is only about column bottoms.
+        let flat = Config::from_toml("[typography]\nragged_bottom = false\n").unwrap().typography;
+        assert!(flat.setup_lines().iter().any(|l| l.contains("\\@hangfrom")));
     }
 
     #[test]
