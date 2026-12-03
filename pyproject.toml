@@ -24,7 +24,9 @@ ikat = "ikat.cli:main"
 bindings = "pyo3"
 python-source = "python"
 module-name = "ikat._core"
-features = ["pyo3/extension-module"]
+# PyO3 is optional since R0 (crate-type cdylib+rlib); the wheel and
+# `maturin develop` build the `python` feature explicitly.
+features = ["python"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

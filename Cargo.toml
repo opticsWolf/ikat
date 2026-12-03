@@ -10,10 +10,14 @@ license = "MIT OR Apache-2.0"
 
 [lib]
 name = "_core"
-crate-type = ["cdylib"]
+# `rlib` so `cargo test` and downstream Rust builds work without PyO3;
+# `cdylib` is the extension module `maturin develop` installs.
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pyo3 = { version = "0.29", features = ["extension-module"] }
+# Optional since R0: the pure-Rust crate (and `cargo test`) never links
+# PyO3; the `python` feature turns on the extension-module build.
+pyo3 = { version = "0.29", optional = true }
 # Block splitter since E.1 (M5.4): 0.13.x pinned — parser version
 # bumps are their own commits with a golden re-run.
 pulldown-cmark = "0.13"
@@ -25,6 +29,12 @@ toml = "1"
 [dev-dependencies]
 
 [features]
+default = []
+# The PyO3 extension module: `maturin develop` builds with this
+# (pyproject.toml `[tool.maturin] features`). `extension-module` lives
+# here, not in the dependency, so a plain `cargo test` links nothing
+# Python-specific.
+python = ["dep:pyo3", "pyo3/extension-module"]
 # Linux-only by design: the tectonic crate builds its C/C++ XeTeX
 # core through pkg-config, which has no answer where no system C
 # libraries exist (Windows/macOS defaults). Elsewhere the binary

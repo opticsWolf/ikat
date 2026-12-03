@@ -2,6 +2,13 @@
 //! Python through PyO3. Thin wrappers live in `python/ikat/`; all
 //! parsing, layout, and code generation lives here.
 
+// Without the `python` feature this crate is a plain rlib whose only
+// consumer so far is `cargo test`; the PyO3 layer stays the sole
+// entry point for the compute functions until the native binary
+// (stage R4) calls them directly.
+#![cfg_attr(not(feature = "python"), allow(dead_code))]
+
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
 
 mod autolayout;
@@ -28,6 +35,7 @@ mod texenv;
 
 /// Rendered error helper: the Display string crosses the
 /// boundary (exception type unchanged — still `ValueError`).
+#[cfg(feature = "python")]
 fn verr(e: crate::error::Error) -> pyo3::PyErr {
     pyo3::exceptions::PyValueError::new_err(e.to_string())
 }
@@ -37,6 +45,7 @@ fn verr(e: crate::error::Error) -> pyo3::PyErr {
 /// Raises `ValueError` on empty input, unknown directions, or
 /// unparsable edges. Errors carry snippet-relative line numbers
 /// (base 1 — bare snippets have no file).
+#[cfg(feature = "python")]
 #[pyfunction]
 fn flowchart_to_tikz(src: &str) -> PyResult<String> {
     mermaid::flowchart_to_tikz(src, 1).map_err(verr)
@@ -52,6 +61,7 @@ fn flowchart_to_tikz(src: &str) -> PyResult<String> {
 /// axis width as a fraction of `\linewidth` (`None` = fill the space
 /// given; labels are reserved inside it). Bars, whiskers, the legend
 /// and a refline label are boxes that never overlap.
+#[cfg(feature = "python")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (title, ylabel, log_y, group_labels, series_names, values, mins, maxs, refline, legend="auto", width=None))]
@@ -92,6 +102,7 @@ fn barchart_to_tikz(
 /// Line plot with symmetric error bars → `tikzpicture` (pgfplots).
 /// `legend`/`width` are the bar chart's (`width` = fraction of
 /// `\linewidth`, `None` = fill).
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (title, xlabel, ylabel, xs, names, yss, errs, legend="auto", width=None))]
 fn lineplot_to_tikz(
@@ -127,6 +138,7 @@ fn lineplot_to_tikz(
 
 /// Benchmark-JSON preset → `tikzpicture` (see `plot` for emitters).
 /// `legend`/`footnote` ride inside the JSON; errors name keys.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn preset_to_tikz(src: &str) -> PyResult<String> {
     preset::preset_to_tikz(src).map_err(verr)
@@ -134,6 +146,7 @@ fn preset_to_tikz(src: &str) -> PyResult<String> {
 
 /// Parse an `ikat.toml` document config. Returns the resolved
 /// per-kind spans plus document settings as a dict.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn parse_config(src: &str) -> PyResult<std::collections::HashMap<String, String>> {
     let cfg = config::Config::from_toml(src)
@@ -176,6 +189,7 @@ fn parse_config(src: &str) -> PyResult<std::collections::HashMap<String, String>
 /// `spec_json` carries diagrams/plots/table captions, thanks, author,
 /// bibliography name, graphicspaths, and the validated `.bib` keyset.
 /// Returns `{"title","body","tex","n_diagrams","n_tables"}`.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn build_document(md_text: &str, toml_src: &str, spec_json: &str) -> PyResult<String> {
     let spec: doc::BuildSpec = serde_json::from_str(spec_json)
@@ -191,6 +205,7 @@ fn build_document(md_text: &str, toml_src: &str, spec_json: &str) -> PyResult<St
 /// carry `[layout]` knobs). Returns a JSON list of suggestions —
 /// advisory only, nothing is rewritten. Raises `ValueError` on
 /// strict-subset or registry errors, with file lines.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn suggest_layout(md_text: &str, toml_src: &str, spec_json: &str) -> PyResult<String> {
     let spec: doc::BuildSpec = serde_json::from_str(spec_json)
@@ -200,12 +215,14 @@ fn suggest_layout(md_text: &str, toml_src: &str, spec_json: &str) -> PyResult<St
 
 /// BibTeX-safe derivative of a `.bib` source (brace bare authors,
 /// escape specials outside author/url/doi fields).
+#[cfg(feature = "python")]
 #[pyfunction]
 fn bib_safe(bib_src: &str) -> String {
     table::bib_safe(bib_src)
 }
 
 /// Every `@type{key,` entry key in a `.bib` source.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn bib_keys(bib_src: &str) -> Vec<String> {
     let mut v: Vec<String> = table::bib_keys_of(bib_src).into_iter().collect();
@@ -214,12 +231,14 @@ fn bib_keys(bib_src: &str) -> Vec<String> {
 }
 
 /// Does this `.tex` fragment contain a `tikzpicture`? (standalone builder)
+#[cfg(feature = "python")]
 #[pyfunction]
 fn tikz_needed(tex: &str) -> bool {
     doc::tikz_needed(tex)
 }
 
 /// Does this `.tex` fragment contain a pgfplots `axis`?
+#[cfg(feature = "python")]
 #[pyfunction]
 fn plots_needed(tex: &str) -> bool {
     doc::plots_needed(tex)
@@ -227,6 +246,7 @@ fn plots_needed(tex: &str) -> bool {
 
 /// LaTeX packages a woven body needs: TikZ for inline diagrams,
 /// pgfplots for data plots. Precompiled PDFs need neither.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn tex_requirements(has_tikz: bool, has_plots: bool) -> Vec<String> {
     doc::tex_requirements(has_tikz, has_plots)
@@ -235,12 +255,14 @@ fn tex_requirements(has_tikz: bool, has_plots: bool) -> Vec<String> {
 /// Scan any `.tex` preamble for `\usepackage` names (comments
 /// stripped, TikZ/pgfplots use inferred). Pure scan; probing the
 /// disk stays in `texenv.py`.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn used_packages(tex: &str) -> Vec<String> {
     texenv::used_packages(tex)
 }
 
 /// The `\documentclass` name in a `.tex` source, if any.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn document_class(tex: &str) -> Option<String> {
     texenv::document_class(tex)
@@ -248,6 +270,7 @@ fn document_class(tex: &str) -> Option<String> {
 
 /// Map LaTeX names + optional class to `(probe file, tlmgr package)`
 /// pairs, deduplicated in first-use order.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn package_needs(names: Vec<String>, class: Option<String>) -> Vec<(String, String)> {
     texenv::package_needs(&names, class.as_deref())
@@ -255,6 +278,7 @@ fn package_needs(names: Vec<String>, class: Option<String>) -> Vec<(String, Stri
 
 /// Heuristic package scan for arbitrary `.tex`: `[H]` and
 /// `\FloatBarrier` map to their packages.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn tex_extra_packages(tex: &str) -> Vec<String> {
     doc::tex_extra_packages(tex)
@@ -264,12 +288,14 @@ fn tex_extra_packages(tex: &str) -> Vec<String> {
 /// `.tex` in, PDF bytes out. Absent elsewhere — the Python cascade
 /// in `compile.py` falls back to the `tectonic` binary.
 #[cfg(all(feature = "tectonic", target_os = "linux"))]
+#[cfg(feature = "python")]
 #[pyfunction]
 fn compile_tectonic_pdf(tex: &str) -> PyResult<Vec<u8>> {
     crate::tectonic::compile_tectonic(tex).map_err(pyo3::exceptions::PyRuntimeError::new_err)
 }
 
 /// ikat core (Rust): mermaid→TikZ, data→pgfplots, document config.
+#[cfg(feature = "python")]
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(flowchart_to_tikz, m)?)?;
