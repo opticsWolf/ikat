@@ -16,17 +16,11 @@ from pathlib import Path
 from ._core import bib_keys as _bib_keys
 from ._core import bib_safe as _bib_safe
 from ._core import build_document as _build_document
+from ._core import error_with_file as _error_with_file
 from ._core import parse_config as _parse_config
 
 import re as _re
 import zlib as _zlib
-
-_LINE_RE = _re.compile(r"^([^\n]+)\n --> line (\d+)\n", _re.MULTILINE)
-
-# Error kinds whose lines are head-file-relative (the template or
-# skeleton text), not manuscript-relative. For these the head path
-# is the honest attribution; everything else gets the md path.
-_HEAD_MSGS = ("template ", "[template]", "skeleton ", "titlesec", "documentclass")
 
 
 def with_file(path: str | Path | None, head_path: str | Path | None, fn, *args):
@@ -34,9 +28,9 @@ def with_file(path: str | Path | None, head_path: str | Path | None, fn, *args):
     `file:line: message` (+ echo lines).
 
     Rust renders `{msg}\\n --> line {N}\\n{echo}` (no line part when
-    no manuscript line applies). Python — the only layer that sees
-    paths (Rust never touches the filesystem) — prepends the file:
-    `md_path:N: msg` + echo. Template/skeleton errors resolve
+    no manuscript line applies); the host is the only layer that sees
+    paths, so `_core.error_with_file` (`src/error.rs`) prepends the
+    file: `md_path:N: msg` + echo. Template/skeleton errors resolve
     against the head file, so they get `head_path:N:` instead.
     Line-less errors become `path: msg` (+ echo). `path=None`
     (pure-string API) leaves the Rust rendering untouched.
@@ -46,15 +40,8 @@ def with_file(path: str | Path | None, head_path: str | Path | None, fn, *args):
     except ValueError as e:
         if path is None:
             raise
-        text = str(e)
-        m = _LINE_RE.match(text)
-        if not m:
-            raise ValueError(f"{path}: {text}") from e
-        msg, n = m.group(1), m.group(2)
-        echo = text[m.end():]
-        owner = head_path if head_path and msg.startswith(_HEAD_MSGS) else path
-        tail = f"\n{echo}" if echo else ""
-        raise ValueError(f"{owner}:{n}: {msg}{tail}") from e
+        owner = None if head_path is None else str(head_path)
+        raise ValueError(_error_with_file(str(path), owner, str(e))) from e
 
 
 @dataclass

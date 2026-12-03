@@ -22,10 +22,12 @@ mod mathwidth;
 mod md_spike;
 mod mermaid;
 mod notes;
+mod pipeline;
 mod plot;
 mod layout;
 mod preset;
 mod sequence;
+mod standalone;
 mod state;
 mod table;
 mod unicode;
@@ -149,39 +151,7 @@ fn preset_to_tikz(src: &str) -> PyResult<String> {
 #[cfg(feature = "python")]
 #[pyfunction]
 fn parse_config(src: &str) -> PyResult<std::collections::HashMap<String, String>> {
-    let cfg = config::Config::from_toml(src)
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
-    let mut m = std::collections::HashMap::new();
-    m.insert("class".to_string(), cfg.document.class.clone());
-    m.insert(
-        "class_options".to_string(),
-        cfg.document.class_options.join(","),
-    );
-    m.insert("columns".to_string(), cfg.document.columns.to_string());
-    m.insert("margins".to_string(), cfg.document.margins.clone());
-    m.insert("template_preamble_file".to_string(), cfg.template.preamble_file.clone());
-    m.insert("template_preamble_append".to_string(), cfg.template.preamble_append.join("\n"));
-    m.insert(
-        "template_abstract_before_maketitle".to_string(),
-        cfg.template.abstract_before_maketitle.to_string(),
-    );
-    m.insert("float_pos_default".to_string(), format!("{:?}", cfg.floats.pos_default).to_lowercase());
-    m.insert("float_topfraction".to_string(), cfg.floats.topfraction.to_string());
-    m.insert("float_bottomfraction".to_string(), cfg.floats.bottomfraction.to_string());
-    m.insert("float_textfraction".to_string(), cfg.floats.textfraction.to_string());
-    m.insert("float_floatpagefraction".to_string(), cfg.floats.floatpagefraction.to_string());
-    m.insert("float_topnumber".to_string(), cfg.floats.topnumber.to_string());
-    m.insert("float_bottomnumber".to_string(), cfg.floats.bottomnumber.to_string());
-    m.insert("float_barrier_sections".to_string(), cfg.floats.barrier_sections.to_string());
-    m.insert("typography_keep_with_next".to_string(), cfg.typography.keep_with_next.to_string());
-    m.insert("typography_min_lines".to_string(), cfg.typography.min_lines.to_string());
-    m.insert("template_skeleton".to_string(), cfg.template.skeleton.clone());
-    for kind in ["diagram", "plot", "table", "picture", "default"] {
-        let span = cfg.spans.for_kind(kind);
-        m.insert(format!("span_{kind}"), span.latex_env().to_string());
-        m.insert(format!("width_{kind}"), span.latex_width().to_string());
-    }
-    Ok(m)
+    pipeline::config_spans(src).map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
 /// Full document build: Markdown + ikat.toml + spec JSON → result JSON.
@@ -294,6 +264,106 @@ fn compile_tectonic_pdf(tex: &str) -> PyResult<Vec<u8>> {
     crate::tectonic::compile_tectonic(tex).map_err(pyo3::exceptions::PyRuntimeError::new_err)
 }
 
+// ── stage R1: the pure text layer (`docs/PORT-TO-RUST.md` §7) ──────
+//
+// Every function below used to be Python (`pipeline.py`, `layout.py`,
+// `standalone.py`, `document.with_file`). The Python names survive as
+// one-line delegations so 22 example scripts and the test suite keep
+// working while the rules live in one place.
+
+/// All fenced blocks: `(language, `{attr}` string, body)`.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn extract_fences(md: &str) -> Vec<(String, String, String)> {
+    pipeline::extract_fences(md)
+}
+
+/// Wrap a TikZ/figure body in a float of the right width and place.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (body_tex, caption, label, span, pos="top", width=None, captionpos=None))]
+fn figure_env(
+    body_tex: &str,
+    caption: &str,
+    label: &str,
+    span: &str,
+    pos: &str,
+    width: Option<&str>,
+    captionpos: Option<&str>,
+) -> PyResult<String> {
+    pipeline::figure_env(body_tex, caption, label, span, pos, width, captionpos)
+        .map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
+/// Final span name (`"column"` / `"wide"`) for one element.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn resolve_span(
+    kind: &str,
+    local: Option<&str>,
+    spans: std::collections::HashMap<String, String>,
+) -> String {
+    pipeline::resolve_span(kind, local, &spans)
+}
+
+/// Final pos name for one element (toml default, else per-kind map).
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (kind, local, floats=None))]
+fn resolve_pos(
+    kind: &str,
+    local: Option<&str>,
+    floats: Option<std::collections::HashMap<String, String>>,
+) -> String {
+    pipeline::resolve_pos(kind, local, floats.as_ref())
+}
+
+/// Convert every `mermaid` fence in `md` to a spanned `Element`.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (md, toml_src=""))]
+fn weave_fragment(md: &str, toml_src: &str) -> PyResult<Vec<pipeline::Element>> {
+    pipeline::weave_fragment(md, toml_src)
+        .map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
+/// Rewrite fence/directive attrs for `change` suggestions:
+/// `(new_md, n_changed)`.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn apply_layout(md_text: &str, suggestions_json: &str) -> PyResult<(String, usize)> {
+    autolayout::apply_layout(md_text, suggestions_json).map_err(verr)
+}
+
+/// One human-readable line per suggestion.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn layout_report(suggestions_json: &str) -> PyResult<String> {
+    autolayout::layout_report(suggestions_json).map_err(verr)
+}
+
+/// Render one fence body by language: `mermaid` or `chart` (JSON).
+#[cfg(feature = "python")]
+#[pyfunction]
+fn fence_to_tikz(lang: &str, body: &str) -> PyResult<String> {
+    standalone::fence_to_tikz(lang, body).map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
+/// Wrap one `tikzpicture` in the minimal standalone document.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn wrap_standalone(tikz_src: &str) -> PyResult<String> {
+    standalone::wrap_standalone(tikz_src).map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
+/// `file:line: message` (+ echo) for a Rust error Display: the host is
+/// the only layer that sees paths, so attribution happens here.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn error_with_file(path: &str, head_path: Option<&str>, text: &str) -> String {
+    error::with_file(path, head_path, text)
+}
+
 /// ikat core (Rust): mermaid→TikZ, data→pgfplots, document config.
 #[cfg(feature = "python")]
 #[pymodule]
@@ -301,11 +371,15 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Version lives in Cargo.toml only: the Python package and the
     // registry read it from here instead of restating it.
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add_class::<pipeline::Element>()?;
     m.add_function(wrap_pyfunction!(flowchart_to_tikz, m)?)?;
     m.add_function(wrap_pyfunction!(barchart_to_tikz, m)?)?;
     m.add_function(wrap_pyfunction!(lineplot_to_tikz, m)?)?;
     m.add_function(wrap_pyfunction!(preset_to_tikz, m)?)?;
     m.add_function(wrap_pyfunction!(parse_config, m)?)?;
+    // `config_spans` is `parse_config`'s other name (pipeline.py's
+    // historical one); same function, same dict.
+    m.add("config_spans", wrap_pyfunction!(parse_config, m)?)?;
     m.add_function(wrap_pyfunction!(build_document, m)?)?;
     m.add_function(wrap_pyfunction!(bib_safe, m)?)?;
     m.add_function(wrap_pyfunction!(bib_keys, m)?)?;
@@ -317,6 +391,17 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(document_class, m)?)?;
     m.add_function(wrap_pyfunction!(package_needs, m)?)?;
     m.add_function(wrap_pyfunction!(suggest_layout, m)?)?;
+    // Stage R1: the pure text layer.
+    m.add_function(wrap_pyfunction!(extract_fences, m)?)?;
+    m.add_function(wrap_pyfunction!(figure_env, m)?)?;
+    m.add_function(wrap_pyfunction!(resolve_span, m)?)?;
+    m.add_function(wrap_pyfunction!(resolve_pos, m)?)?;
+    m.add_function(wrap_pyfunction!(weave_fragment, m)?)?;
+    m.add_function(wrap_pyfunction!(apply_layout, m)?)?;
+    m.add_function(wrap_pyfunction!(layout_report, m)?)?;
+    m.add_function(wrap_pyfunction!(fence_to_tikz, m)?)?;
+    m.add_function(wrap_pyfunction!(wrap_standalone, m)?)?;
+    m.add_function(wrap_pyfunction!(error_with_file, m)?)?;
     #[cfg(all(feature = "tectonic", target_os = "linux"))]
     m.add_function(wrap_pyfunction!(compile_tectonic_pdf, m)?)?;
     Ok(())

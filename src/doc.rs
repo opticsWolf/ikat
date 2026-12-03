@@ -163,98 +163,27 @@ fn width_to_tex(width: Option<&str>, span_w: &str) -> String {
     }
 }
 
-/// Per-element float options from a `{k=v ...}` attribute string
-/// (fence info lines, `%% table {...}` comments, plot registry).
-/// Unknown keys and bad values are errors — strict subset doctrine.
-#[derive(Debug, Clone, Default)]
-pub struct ElemAttrs {
-    pub span: Option<Span>,
-    pub pos: Option<Pos>,
-    pub width: Option<String>,
-    pub captionpos: Option<CaptionPos>,
-}
+/// Per-element float options, parsed by the ONE attribute parser in
+/// `pipeline` (stage R1): this path just adds the source line, the
+/// echo and the caller's context to the rejection.
+pub(crate) use crate::pipeline::ElemAttrs;
 
-/// A width is a fraction of the span width (`0.8`) or a TeX length
-/// (`5cm`, `\columnwidth`, ...). Anything else is an error.
-fn parse_width(s: &str) -> Result<String, String> {
-    if let Ok(v) = s.parse::<f64>() {
-        if v > 0.0 && v <= 2.0 {
-            return Ok(s.to_string());
-        }
-        return Err(format!("width fraction must be in (0, 2], got {s:?}"));
-    }
-    let len_re =
-        regex::Regex::new(r"^[0-9.]+(cm|mm|in|pt|pc|bp|dd|cc|sp|em|ex)$|\\").unwrap();
-    if len_re.is_match(s) {
-        return Ok(s.to_string());
-    }
-    Err(format!("width must be a fraction or TeX length, got {s:?}"))
-}
-
-/// Attribute parser. `line` is the 1-based source line of the attr
-/// string (fence info or directive line); the echo is the attr
-/// string itself — short, and it always contains the bad token.
+/// Attribute parser, document-path presentation: `what` names the
+/// element (`mermaid fence #0`, `table #2`, …), `line` is the 1-based
+/// source line of the attr string, and the echo is the attr string
+/// itself — short, and it always contains the bad token.
 pub fn parse_attrs(attr: &str, what: &str, line: usize) -> Result<(ElemAttrs, bool), crate::error::Error> {
-    use crate::error::Error;
-    let mut out = ElemAttrs::default();
-    let mut inline = false;
-    for tok in attr.split_whitespace() {
-        if tok == "{inline}" || tok == "inline" {
-            inline = true;
-            continue;
-        }
-        // Caret column of this token inside the attr string (char
-        // columns; leading whitespace inside braces counts — the
-        // classic off-by-indent lives here).
-        let tok_col = attr.find(tok).map(|b| crate::error::col_of(attr, b));
-        let Some((k, v)) = tok.split_once('=') else {
-            return Err(Error::new(
-                format!("{what}: bad attribute {tok:?} (want k=v)"),
+    use crate::pipeline::{AttrSource, Quote};
+
+    crate::pipeline::parse_attrs(attr, AttrSource::Document)
+        .map_err(|e| {
+            crate::error::Error::new(
+                format!("{what}: {}", e.message(Quote::Debug)),
                 line,
-                attr.to_string()
-            ).with_col(tok_col));
-        };
-        match k {
-            "span" => {
-                out.span = Some(match v {
-                    "column" => Span::Column,
-                    "wide" => Span::Wide,
-                    _ => {
-                        return Err(Error::new(
-                            format!("{what}: span must be column|wide, got {v:?}"),
-                            line,
-                            attr.to_string(),
-                        ).with_col(tok_col))
-                    }
-                })
-            }
-            "pos" => {
-                out.pos = Some(Pos::parse(v).map_err(|e| {
-                    Error::new(format!("{what}: {e}"), line, attr.to_string()).with_col(tok_col)
-                })?)
-            }
-            "width" => {
-                out.width = Some(parse_width(v).map_err(|e| {
-                    Error::new(format!("{what}: {e}"), line, attr.to_string()).with_col(tok_col)
-                })?)
-            }
-            "captionpos" => {
-                out.captionpos = Some(
-                    CaptionPos::parse(v).map_err(|e| {
-                        Error::new(format!("{what}: {e}"), line, attr.to_string()).with_col(tok_col)
-                    })?,
-                )
-            }
-            _ => {
-                return Err(Error::new(
-                    format!("{what}: unknown attribute {k:?} (span|pos|width|captionpos)"),
-                    line,
-                    attr.to_string(),
-                ).with_col(tok_col))
-            }
-        }
-    }
-    Ok((out, inline))
+                attr.to_string(),
+            )
+            .with_col(e.col())
+        })
 }
 
 /// Extract the `{...}` attribute string from a fence info line.

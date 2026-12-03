@@ -53,7 +53,7 @@
 use crate::config::{LayoutPolicy, Pos, Span};
 use crate::doc::{fence_attr_str, parse_attrs, BuildSpec};
 use crate::error::Error;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Margin around measured TikZ coordinates (cm): the `layout::node_box`
 /// halves (1.7 x, 0.45 y — the project's conservative text model)
@@ -1048,6 +1048,220 @@ pub fn suggest_layout_json(md_text: &str, toml_src: &str, spec: &BuildSpec) -> R
     serde_json::to_string(&suggs).map_err(|e| Error::new(format!("layout json: {e}"), 1, String::new()))
 }
 
+// ────────────────────────────────────────────────────────────────
+// report / apply (stage R1: the Markdown rewriting lives here)
+// ────────────────────────────────────────────────────────────────
+
+/// One suggestion as the host hands it back: `suggest`'s own JSON,
+/// possibly hand-built. Missing scalars default so the documented
+/// minimal shape (`kind`/`index`/`action`/`span`/`pos`/`width`) works
+/// for `apply`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SuggestionIn {
+    pub index: usize,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub line: usize,
+    #[serde(default)]
+    pub est_w_cm: f64,
+    #[serde(default)]
+    pub est_h_cm: f64,
+    #[serde(default)]
+    pub span: String,
+    #[serde(default)]
+    pub pos: String,
+    #[serde(default)]
+    pub width: Option<f64>,
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+fn suggestions_from_json(json: &str) -> Result<Vec<SuggestionIn>, Error> {
+    serde_json::from_str(json).map_err(|e| {
+        Error::data(format!("layout suggestions: {e}"), json.to_string())
+    })
+}
+
+/// `width=0.80` suffix, or empty at natural size.
+fn width_suffix(s: &SuggestionIn) -> String {
+    match s.width {
+        Some(w) => format!(" width={w:.2}"),
+        None => String::new(),
+    }
+}
+
+/// The new `{...}` payload for one fence: span, pos, width.
+fn fence_attr_line(s: &SuggestionIn) -> String {
+    format!("span={} pos={}{}", s.span, s.pos, width_suffix(s))
+}
+
+/// One human-readable line per suggestion (empty list → empty text).
+pub fn layout_report(suggestions_json: &str) -> Result<String, Error> {
+    let lines: Vec<String> = suggestions_from_json(suggestions_json)?
+        .iter()
+        .map(|s| {
+            format!(
+                "{} #{} ({}, line {}): est {:.1}x{:.1}cm -> {}+{}{} [{}]: {}",
+                s.kind,
+                s.index,
+                s.key,
+                s.line,
+                s.est_w_cm,
+                s.est_h_cm,
+                s.span,
+                s.pos,
+                width_suffix(s),
+                s.action,
+                s.reason
+            )
+        })
+        .collect();
+    Ok(lines.join("\n"))
+}
+
+/// Preserve a `captionpos` token from the old attr string: it is a
+/// caption convention, not a placement, so `apply` never drops it.
+fn keep_captionpos(old_attrs: &str) -> String {
+    for tok in old_attrs.split_whitespace() {
+        if tok.starts_with("captionpos") {
+            return format!(" {tok}");
+        }
+    }
+    String::new()
+}
+
+/// Everything before the first `{` (the whole line when absent).
+fn head_of(line: &str) -> &str {
+    match line.find('{') {
+        Some(a) => &line[..a],
+        None => line,
+    }
+}
+
+/// The attr payload of a brace block: first `{` to last `}`.
+fn inner_of(line: &str) -> &str {
+    match (line.find('{'), line.rfind('}')) {
+        (Some(a), Some(b)) if a < b => &line[a + 1..b],
+        _ => "",
+    }
+}
+
+/// Replace the `{...}` attr block of a ```mermaid fence line.
+fn rewrite_fence(line: &str, s: &SuggestionIn) -> String {
+    let new_attrs = format!("{}{}", fence_attr_line(s), keep_captionpos(inner_of(line)));
+    format!("{}{{{new_attrs}}}", head_of(line))
+}
+
+/// The attr payload for one table, keeping the directive's captionpos.
+fn table_attrs(s: &SuggestionIn, directive_line: &str) -> String {
+    let old = if directive_line.is_empty() {
+        ""
+    } else {
+        inner_of(directive_line)
+    };
+    format!("{}{}", fence_attr_line(s), keep_captionpos(old))
+}
+
+/// Replace the attr block of an existing `%% table` directive.
+fn rewrite_directive(line: &str, new_attrs: &str) -> String {
+    format!("{}{{{new_attrs}}}", head_of(line))
+}
+
+/// Rewrite fence attrs for `change` suggestions: mermaid fences by
+/// ordinal, tables by ordinal via their pending `%% table` directive
+/// (inserted when missing). Returns `(new_md, n_changed)`. Plots ride
+/// the caller's hook, not md fences, so plot suggestions are
+/// report-only.
+pub fn apply_layout(md_text: &str, suggestions_json: &str) -> Result<(String, usize), Error> {
+    use std::collections::HashMap;
+
+    let suggestions = suggestions_from_json(suggestions_json)?;
+    let mut by_kind: HashMap<&str, HashMap<usize, &SuggestionIn>> = HashMap::new();
+    for s in &suggestions {
+        if s.action == "change" && (s.kind == "diagram" || s.kind == "table") {
+            by_kind.entry(s.kind.as_str()).or_default().insert(s.index, s);
+        }
+    }
+    if by_kind.is_empty() {
+        return Ok((md_text.to_string(), 0));
+    }
+    let lookup = |kind: &str, index: usize| -> Option<&SuggestionIn> {
+        by_kind.get(kind).and_then(|m| m.get(&index)).copied()
+    };
+
+    let lines: Vec<&str> = md_text.split('\n').collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut n_changed = 0usize;
+    let mut mermaid_seen = 0usize;
+    let mut table_seen = 0usize;
+    let mut pending_directive: Option<usize> = None;
+    let mut i = 0usize;
+    while i < lines.len() {
+        let ln = lines[i];
+        let stripped = ln.trim();
+        if stripped.starts_with("```mermaid") {
+            let mut line = ln.to_string();
+            if let Some(s) = lookup("diagram", mermaid_seen) {
+                line = rewrite_fence(ln, s);
+                n_changed += 1;
+            }
+            mermaid_seen += 1;
+            out.push(line);
+            i += 1;
+            continue;
+        }
+        if stripped.starts_with("%% table") {
+            pending_directive = Some(out.len());
+            out.push(ln.to_string());
+            i += 1;
+            continue;
+        }
+        if stripped.starts_with('|') {
+            // Table block start: the previous out-line is not a row.
+            let prev_is_row = out
+                .last()
+                .map(|l| l.trim().starts_with('|'))
+                .unwrap_or(false);
+            if !prev_is_row {
+                // Attach or insert this table's directive.
+                let s = lookup("table", table_seen);
+                table_seen += 1;
+                match s {
+                    None => pending_directive = None,
+                    Some(s) => {
+                        let new_attrs = table_attrs(
+                            s,
+                            pending_directive
+                                .map(|p| out[p].as_str())
+                                .unwrap_or(""),
+                        );
+                        match pending_directive {
+                            Some(p) => {
+                                let old = out[p].clone();
+                                out[p] = rewrite_directive(&old, &new_attrs);
+                            }
+                            None => out.push(format!("%% table {{{new_attrs}}}")),
+                        }
+                        n_changed += 1;
+                        pending_directive = None;
+                    }
+                }
+            }
+            out.push(ln.to_string());
+            i += 1;
+            continue;
+        }
+        out.push(ln.to_string());
+        i += 1;
+    }
+    Ok((out.join("\n"), n_changed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1380,5 +1594,92 @@ mod tests {
         assert!(h > 0.0, "height still measured: {h}");
         // A clean graph keeps the historical estimate to the byte.
         assert!((plain_w - (4.2 + 2.0 * TIKZ_MARGIN_X)).abs() < 1e-9, "plain: {plain_w}");
+    }
+
+    // ── stage R1: report / apply (the Markdown rewriting) ────────
+
+    /// A full suggestion, as `suggest_layout` emits it.
+    fn sugg(kind: &str, index: usize, span: &str, pos: &str, width: Option<f64>) -> String {
+        let w = match width {
+            Some(v) => v.to_string(),
+            None => "null".to_string(),
+        };
+        format!(
+            r#"{{"index": {index}, "kind": "{kind}", "key": "k{index}", "line": {},
+                 "est_w_cm": 8.24, "est_h_cm": 12.0, "span": "{span}", "pos": "{pos}",
+                 "width": {w}, "action": "change", "reason": "est 8.2x12.0cm"}}"#,
+            3 + index
+        )
+    }
+
+    #[test]
+    fn report_is_one_line_per_suggestion() {
+        let json = format!(
+            "[{}, {}]",
+            sugg("diagram", 0, "column", "here", None),
+            sugg("table", 1, "wide", "top", Some(0.8))
+        );
+        let got = layout_report(&json).unwrap();
+        assert_eq!(got.lines().count(), 2, "{got}");
+        assert_eq!(
+            got.lines().next().unwrap(),
+            "diagram #0 (k0, line 3): est 8.2x12.0cm -> column+here [change]: est 8.2x12.0cm"
+        );
+        assert!(got.lines().nth(1).unwrap().contains("wide+top width=0.80"), "{got}");
+    }
+
+    #[test]
+    fn report_of_nothing_is_empty() {
+        assert_eq!(layout_report("[]").unwrap(), "");
+    }
+
+    #[test]
+    fn apply_rewrites_a_fence_and_keeps_captionpos() {
+        let md = "# T\n\n```mermaid {span=column pos=here captionpos=top}\ngraph TD\na[x]-->b[y]\n```\n";
+        let (new_md, n) = apply_layout(md, &format!("[{}]", sugg("diagram", 0, "wide", "page", None)))
+            .unwrap();
+        assert_eq!(n, 1);
+        assert!(new_md.contains("```mermaid {span=wide pos=page captionpos=top}"), "{new_md}");
+    }
+
+    #[test]
+    fn apply_inserts_a_missing_table_directive() {
+        let md = "# T\n\n| A | B |\n|--|--|\n| 1 | 2 |\n";
+        let (new_md, n) = apply_layout(md, &format!("[{}]", sugg("table", 0, "column", "force", None)))
+            .unwrap();
+        assert_eq!(n, 1);
+        assert!(new_md.contains("%% table {span=column pos=force}\n| A | B |"), "{new_md}");
+    }
+
+    #[test]
+    fn apply_rewrites_an_existing_directive_and_keeps_captionpos() {
+        let md = "# T\n\n%% table {span=column pos=force captionpos=bottom}\n| A | B |\n|--|--|\n| 1 | 2 |\n";
+        let (new_md, n) =
+            apply_layout(md, &format!("[{}]", sugg("table", 0, "wide", "top", Some(0.8)))).unwrap();
+        assert_eq!(n, 1);
+        assert!(new_md.contains("%% table {span=wide pos=top width=0.80 captionpos=bottom}"), "{new_md}");
+        assert_eq!(new_md.lines().filter(|l| l.starts_with("%% table")).count(), 1);
+    }
+
+    #[test]
+    fn apply_touches_only_the_first_of_two_tables() {
+        let md = "# T\n\n%% table {span=column pos=force}\n| A | B |\n|--|--|\n| 1 | 2 |\n\n| C | D |\n|--|--|\n| 3 | 4 |\n";
+        let (new_md, n) = apply_layout(md, &format!("[{}]", sugg("table", 0, "wide", "page", None)))
+            .unwrap();
+        assert_eq!(n, 1);
+        assert!(new_md.contains("%% table {span=wide pos=page}"), "{new_md}");
+        // The second table stays bare: no second directive appears.
+        assert_eq!(new_md.matches("%% table").count(), 1, "{new_md}");
+    }
+
+    #[test]
+    fn apply_is_report_only_for_plots_and_noop_for_keeps() {
+        let md = "# T\n\n```mermaid\ngraph TD\na[x]\n```\n";
+        let plot = sugg("plot", 0, "wide", "page", None);
+        let (new_md, n) = apply_layout(md, &format!("[{plot}]")).unwrap();
+        assert_eq!((new_md.as_str(), n), (md, 0));
+        let keep = sugg("diagram", 0, "wide", "page", None).replace("\"change\"", "\"keep\"");
+        let (new_md, n) = apply_layout(md, &format!("[{keep}]")).unwrap();
+        assert_eq!((new_md.as_str(), n), (md, 0));
     }
 }

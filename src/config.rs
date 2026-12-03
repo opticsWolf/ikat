@@ -114,7 +114,7 @@ impl Pos {
             "here" => Ok(Pos::Here),
             "force" => Ok(Pos::Force),
             "barrier" => Ok(Pos::Barrier),
-            _ => Err(format!("pos must be top|bottom|both|page|here|force|barrier, got {s:?}")),
+            _ => Err(format!("pos must be {POS_NAMES}, got {s:?}")),
         }
     }
 
@@ -132,6 +132,11 @@ impl Pos {
     }
 }
 
+/// The `pos` vocabulary in message order. Declared once: `Pos::parse`
+/// and the attribute parser's errors both read it (stage R1 merged
+/// the two implementations).
+pub const POS_NAMES: &str = "top|bottom|both|page|here|force|barrier";
+
 /// Caption placement: figures conventionally below, tables above.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -140,12 +145,15 @@ pub enum CaptionPos {
     Bottom,
 }
 
+/// The `captionpos` vocabulary in message order (see [`POS_NAMES`]).
+pub const CAPTIONPOS_NAMES: &str = "top|bottom";
+
 impl CaptionPos {
     pub fn parse(s: &str) -> Result<CaptionPos, String> {
         match s {
             "top" => Ok(CaptionPos::Top),
             "bottom" => Ok(CaptionPos::Bottom),
-            _ => Err(format!("captionpos must be top|bottom, got {s:?}")),
+            _ => Err(format!("captionpos must be {CAPTIONPOS_NAMES}, got {s:?}")),
         }
     }
 }
