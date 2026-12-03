@@ -565,22 +565,143 @@ pub(crate) fn est_box_half_w(label: &str) -> f64 {
 /// One group frame in layout terms: its member node indices.
 pub(crate) type Frame = Vec<usize>;
 
+/// A straight edge segment in placed coordinates (what a frame title
+/// must stay clear of).
+pub(crate) type Seg = ((f64, f64), (f64, f64));
+
+/// Every edge as a straight segment between its placed endpoints: the
+/// geometry a frame title is tested against.
+fn edge_segs(g: &Graph, xy: &[(f64, f64)]) -> Vec<Seg> {
+    g.edges
+        .iter()
+        .filter_map(|e| {
+            let a = g.node_idx.get(&e.from)?;
+            let b = g.node_idx.get(&e.to)?;
+            Some((xy[*a], xy[*b]))
+        })
+        .collect()
+}
+
+/// Which side of a frame its title belongs on, and whether it hugs the
+/// right rather than the left corner: the first inside corner no edge
+/// crosses. Corners are ranked with the *historical* top-left first, so
+/// a frame whose title is already clear keeps the position it always
+/// had; a frame whose title spans an incoming edge (the stratum figure's
+/// engine box) moves the band to the side no edge enters from.
+///
+/// The test is on x-intervals only — an edge from a shallower rank comes
+/// in through the top border, one from a deeper rank leaves through the
+/// bottom — so the choice needs no vertical pitch and cannot fight the
+/// row stacking it feeds.
+pub(crate) fn frame_title_spot(
+    g: &Graph,
+    depth: &[usize],
+    members: &[usize],
+    xy: &[(f64, f64)],
+    half_ws: &[f64],
+    title_w: f64,
+) -> (crate::layout::TitleSide, bool) {
+    use crate::layout::TitleSide;
+    // x extent of the frame as it will be drawn (x does not depend on
+    // the title side): reuse the frame maths on the member x's.
+    let pts: Vec<(f64, f64)> = members.iter().map(|&i| (xy[i].0, 0.0)).collect();
+    let half_hs = vec![crate::layout::NODE_HALF_H; members.len()];
+    let frame_x = |right: bool| {
+        let (x0, x1) = crate::layout::cluster_box_fit_side(
+            &pts,
+            half_ws,
+            &half_hs,
+            title_w,
+            TitleSide::Top,
+        )
+        .map(|((x0, _, x1, _), _)| (x0, x1))
+        .unwrap_or((0.0, 0.0));
+        if right {
+            (x1 - 0.1 - title_w, x1 - 0.1)
+        } else {
+            (x0 + 0.1, x0 + 0.1 + title_w)
+        }
+    };
+    let in_members = |i: usize| members.contains(&i);
+    // x-intervals where an edge crosses the top / bottom border.
+    let (mut top, mut bottom): (Vec<(f64, f64)>, Vec<(f64, f64)>) = (Vec::new(), Vec::new());
+    for e in &g.edges {
+        let (Some(&a), Some(&b)) = (g.node_idx.get(&e.from), g.node_idx.get(&e.to)) else {
+            continue;
+        };
+        let (ai, bi) = (in_members(a), in_members(b));
+        if ai == bi {
+            continue; // inside or outside: never crosses a border
+        }
+        let (inner, outer) = if ai { (a, b) } else { (b, a) };
+        let span = (
+            xy[inner].0.min(xy[outer].0),
+            xy[inner].0.max(xy[outer].0),
+        );
+        if depth[outer] < depth[inner] {
+            top.push(span);
+        } else {
+            bottom.push(span);
+        }
+    }
+    let blocked = |side: TitleSide, right: bool| {
+        let iv = frame_x(right);
+        let list = match side {
+            TitleSide::Top => &top,
+            TitleSide::Bottom => &bottom,
+        };
+        list.iter()
+            .any(|(lo, hi)| *lo < iv.1 - 1e-9 && *hi > iv.0 + 1e-9)
+    };
+    for side in [TitleSide::Top, TitleSide::Bottom] {
+        for right in [false, true] {
+            if !blocked(side, right) {
+                return (side, right);
+            }
+        }
+    }
+    (TitleSide::Top, false)
+}
+
 /// Per-node room a group frame claims outside its members' boxes:
 /// `(above, below)` in cm. The rank that closes a frame from above
 /// reserves the title band, the rank that closes it from below
 /// reserves the bottom margin — that is how a frame becomes an
-/// obstacle `separate_rows` can respect.
-fn frame_extents(g: &Graph, depth: &[usize], frames: &[Frame]) -> (Vec<f64>, Vec<f64>) {
+/// obstacle `separate_rows` can respect. The band follows the title:
+/// a title that had to move to the bottom reserves the band below.
+fn frame_extents(
+    g: &Graph,
+    depth: &[usize],
+    frames: &[Frame],
+    xy: &[(f64, f64)],
+    half_ws: &[f64],
+    titles: &[f64],
+) -> (Vec<f64>, Vec<f64>) {
     let n = g.nodes.len();
     let (mut up, mut down) = (vec![0.0f64; n], vec![0.0f64; n]);
-    for members in frames {
+    for (k, members) in frames.iter().enumerate() {
         let top = members.iter().copied().min_by_key(|&i| (depth[i], i));
         let bottom = members.iter().copied().max_by_key(|&i| (depth[i], i));
+        let (side, _) = frame_title_spot(g, depth, members, xy, half_ws, titles[k]);
+        // The pads are already ordered by side: `above` is the room the
+        // rank at the top of the frame needs, `below` the room the rank
+        // at its bottom needs. Applying the side a second time (as this
+        // did) reserved the title band on the side *away* from the
+        // title — which is what opened a 2.0cm hole under the black
+        // boundary bar in the stratum figure.
+        let (above, below) = match side {
+            crate::layout::TitleSide::Top => {
+                (crate::layout::FRAME_TOP_PAD, crate::layout::FRAME_BOTTOM_PAD)
+            }
+            crate::layout::TitleSide::Bottom => {
+                (crate::layout::FRAME_BOTTOM_PAD, crate::layout::FRAME_TOP_PAD)
+            }
+        };
         if let Some(i) = top {
-            up[i] = up[i].max(crate::layout::FRAME_TOP_PAD);
+            up[i] = up[i].max(above);
         }
         if let Some(i) = bottom {
-            down[i] = down[i].max(crate::layout::FRAME_BOTTOM_PAD);
+            down[i] = down[i].max(below);
         }
     }
     (up, down)
@@ -589,29 +710,51 @@ fn frame_extents(g: &Graph, depth: &[usize], frames: &[Frame]) -> (Vec<f64>, Vec
 /// Placed node centers after the collision passes, plus each node's
 /// label-derived box half-width and half-height (the one box model).
 ///
-/// The rank axis is the layered placer's: `TD` keeps its rows, `LR`
-/// its columns, so elements that shared a row still do. Across the
-/// flow `separate_ranks` pushes siblings apart by their real box
-/// widths (TD) or heights (LR, where a multi-line node is tall);
-/// along it `separate_rows` pushes whole ranks apart by their real
-/// box heights plus whatever a group frame reserves. A clear diagram
-/// comes back byte-identical.
+/// Across the flow the layered coordinates stand and `separate_ranks`
+/// pushes siblings apart by their real box widths (`TD`) or heights
+/// (`LR`, where a multi-line node is tall). Along the flow, `TD` rows
+/// are *stacked compactly*: each row sits one `MIN_GAP_CM` below the
+/// boxes above it, plus the room an edge label needs where one actually
+/// sits, plus whatever a group frame's title band reserves — no fixed
+/// 2.4cm pitch, so a row of one-line nodes is 1.3cm apart instead of
+/// 2.4. `separate_rows` then runs as the proof that the stack keeps its
+/// air. A diagram with nothing to fix comes back byte-identical.
 pub(crate) fn place_nodes(
     g: &Graph,
     depth: &[usize],
     frames: &[Frame],
+    titles: &[f64],
 ) -> (Vec<(f64, f64)>, Vec<f64>, Vec<f64>) {
     let xy = layered_xy(g, depth);
-    let half: Vec<f64> = g
-        .nodes
-        .iter()
-        .map(|n| est_box_half_w(&n.label))
-        .collect();
+    let half: Vec<f64> = g.nodes.iter().map(|n| est_box_half_w(&n.label)).collect();
     let half_h: Vec<f64> = g.nodes.iter().map(|n| est_half_h(&n.label)).collect();
+    // A frame is wider than its members when its title is: the stretch
+    // is symmetric about the member span, so the members carry it as
+    // sweep extent. Otherwise a neighbour sharing the rank gets cut by
+    // the frame's own edge (the state composite whose name is longer
+    // than the box it wraps). The extended extent is for the sweep only:
+    // routing and the frame maths keep the real boxes.
+    let mut inflate = vec![0.0f64; g.nodes.len()];
+    for (k, members) in frames.iter().enumerate() {
+        let need = 0.1 + titles[k] + 0.2;
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &i in members {
+            lo = lo.min(xy[i].0 - half[i]);
+            hi = hi.max(xy[i].0 + half[i]);
+        }
+        let extra = ((need - (hi - lo)) / 2.0).max(0.0);
+        for &i in members {
+            inflate[i] = inflate[i].max(extra + crate::layout::FRAME_SIDE_PAD);
+        }
+    }
     // The sweep's extent is the box dimension across the flow: the
-    // label width for `TD`, the real line height for `LR`.
+    // label width plus any frame stretch (`TD`), the real line height
+    // (`LR`, where a multi-line node is tall).
     let (mut cross, sweep_half): (Vec<f64>, Vec<f64>) = match g.direction {
-        Direction::Td => (xy.iter().map(|p| p.0).collect(), half.clone()),
+        Direction::Td => (
+            xy.iter().map(|p| p.0).collect(),
+            (0..half.len()).map(|i| half[i] + inflate[i]).collect(),
+        ),
         Direction::Lr => (xy.iter().map(|p| p.1).collect(), half_h.clone()),
     };
     crate::layout::separate_ranks(depth, &mut cross, &sweep_half);
@@ -623,8 +766,31 @@ pub(crate) fn place_nodes(
     // on y (in `LR` the rank axis is x and the pitch is the documented
     // rank-axis limit).
     if g.direction == Direction::Td {
-        let (up_extra, down_extra) = frame_extents(g, depth, frames);
-        let mut along: Vec<f64> = xy.iter().map(|p| p.1).collect();
+        let (up_extra, down_extra) = frame_extents(g, depth, frames, &xy, &half, titles);
+        let max_rank = depth.iter().copied().max().unwrap_or(0);
+        let mut row_up = vec![0.0f64; max_rank + 1];
+        let mut row_down = vec![0.0f64; max_rank + 1];
+        for i in 0..g.nodes.len() {
+            row_up[depth[i]] = row_up[depth[i]].max(half_h[i] + up_extra[i]);
+            row_down[depth[i]] = row_down[depth[i]].max(half_h[i] + down_extra[i]);
+        }
+        // Edge-label room belongs to the pairs the labelled edge spans:
+        // the label stands at the segment's midpoint, so every row pair
+        // between the endpoints must hold it.
+        let mut labelled = vec![false; max_rank];
+        for e in g.edges.iter().filter(|e| e.label.is_some()) {
+            if let (Some(&a), Some(&b)) = (g.node_idx.get(&e.from), g.node_idx.get(&e.to)) {
+                let (lo, hi) = (depth[a].min(depth[b]), depth[a].max(depth[b]));
+                for k in lo..hi.min(max_rank) {
+                    labelled[k] = true;
+                }
+            }
+        }
+        let ys = crate::layout::stack_rows(&row_up, &row_down, &labelled);
+        let mut along: Vec<f64> = (0..g.nodes.len()).map(|i| ys[depth[i]]).collect();
+        // Safety net, not the mechanism: the stack above already carries
+        // the air, so this pass finds nothing to do unless a later change
+        // to the extents ever forgets a band.
         let up: Vec<f64> = (0..along.len()).map(|i| half_h[i] + up_extra[i]).collect();
         let down: Vec<f64> = (0..along.len())
             .map(|i| half_h[i] + down_extra[i])
@@ -672,7 +838,11 @@ pub(crate) fn flowchart_to_tikz_impl(
                 .collect()
         })
         .collect();
-    let (xy, half_w, half_h) = place_nodes(&g, &depth, &frames);
+    // Title widths are known before placement, so the band can be
+    // reserved on the side the title ends up on.
+    let titles: Vec<f64> = boxes.iter().map(|sg| est_width(&sg.title)).collect();
+    let (xy, half_w, half_h) = place_nodes(&g, &depth, &frames, &titles);
+    let segs = edge_segs(&g, &xy);
 
     let mut out = String::from(crate::emit::PICTURE_HEAD);
     for (i, n) in g.nodes.iter().enumerate() {
@@ -688,7 +858,7 @@ pub(crate) fn flowchart_to_tikz_impl(
     }
     // Subgraph boxes second (layout frozen), edges last so lines
     // overlay box borders instead of hiding under them.
-    for sg in &boxes {
+    for (k, sg) in boxes.iter().enumerate() {
         let placed: Vec<(f64, f64, f64, f64)> = sg
             .members
             .iter()
@@ -708,18 +878,22 @@ pub(crate) fn flowchart_to_tikz_impl(
         let pts: Vec<(f64, f64)> = placed.iter().map(|p| (p.0, p.1)).collect();
         let half_ws: Vec<f64> = placed.iter().map(|p| p.2).collect();
         let half_hs: Vec<f64> = placed.iter().map(|p| p.3).collect();
-        let Some((r, at)) = crate::layout::cluster_box_fit_h(
-            &pts,
-            &half_ws,
-            &half_hs,
-            est_width(&sg.title),
-        ) else {
+        // The title is an obstacle like any other box: it takes the
+        // first inside corner no edge crosses, on the side whose band the
+        // placement reserved (the side no edge enters from when the top
+        // is busy).
+        let (prefer, _) = frame_title_spot(&g, &depth, &frames[k], &xy, &half_w, titles[k]);
+        let Some(ft) =
+            crate::layout::frame_with_title(&pts, &half_ws, &half_hs, titles[k], prefer, &segs)
+        else {
             return Err(Error::new(
                 format!("subgraph `{}` has no placed members", sg.id),
                 sg.line,
                 sg.stmt.clone(),
             ));
         };
+        let r = ft.rect;
+        let at = ft.at;
         // Report only genuine expansion: default-margin rects come
         // out byte-identical, so quiet graphs stay quiet.
         let same = crate::layout::cluster_box(&pts).is_some_and(|(d, a)| {
@@ -736,7 +910,13 @@ pub(crate) fn flowchart_to_tikz_impl(
                 sg.line, sg.id
             ));
         }
-        out.push_str(&crate::emit::cluster_rect(&sg.title, r, at));
+        out.push_str(&crate::emit::cluster_rect(
+            &sg.title,
+            r,
+            at,
+            ft.anchor,
+            ft.knockout,
+        ));
     }
     let node_boxes: Vec<(String, (f64, f64, f64, f64))> = g
         .nodes
@@ -975,7 +1155,15 @@ mod tests {
             "graph TD\na[x]-->b[y]\na-->c[z]\nb-->d[w]\nc-->d", 1)
         .unwrap();
         // d sits below BOTH parents (depth 2), not at first-visit 1.
-        assert!(tikz.contains("\\node (d) at (0.0,-4.8)"), "join at max+1, got:\n{tikz}");
+        let dy = node_xy(&tikz, "d").1;
+        let by = node_xy(&tikz, "b").1;
+        let cy = node_xy(&tikz, "c").1;
+        assert!(dy < by && dy < cy, "join at max+1, got:\n{tikz}");
+        let pitch = 2.0 * crate::layout::NODE_HALF_H + crate::layout::MIN_GAP_CM;
+        assert!(
+            (by - dy - pitch).abs() < 1e-9,
+            "one compact row below its parents: {dy} {by}"
+        );
     }
 
     #[test]
@@ -1031,7 +1219,10 @@ mod tests {
         assert!(tikz.contains("<->"), "double head, got:\n{tikz}");
         // One recorded edge, layout follows the written direction.
         assert_eq!(tikz.matches("draw[").count(), 1);
-        assert!(tikz.contains("\\node (A) at (0.0,-0.0)"), "A on top, got:\n{tikz}");
+        let (ax, ay) = node_xy(&tikz, "A");
+        let (_, by) = node_xy(&tikz, "B");
+        assert_eq!((ax, ay), (0.0, 0.0), "A on top, got:\n{tikz}");
+        assert!(by < ay, "B below A, got:\n{tikz}");
     }
 
     #[test]
@@ -1079,7 +1270,12 @@ mod tests {
             src.push_str(&format!("n{i}-->n{}\n", i + 1));
         }
         let tikz = flowchart_to_tikz(&src, 1).unwrap();
-        assert!(tikz.contains("\\node (n11) at (0.0,-26.4)"), "depth 11 placed, got tail:\n{}", &tikz[tikz.len().saturating_sub(300)..]);
+        let pitch = 2.0 * crate::layout::NODE_HALF_H + crate::layout::MIN_GAP_CM;
+        assert!(
+            (node_xy(&tikz, "n11").1 + 11.0 * pitch).abs() < 1e-9,
+            "depth 11 placed, got tail:\n{}",
+            &tikz[tikz.len().saturating_sub(300)..]
+        );
     }
     const WIDE_RANK: &str = "graph TD\na[quarterly revenue by region and channel]-->d[merge]\nb[quarterly margin by segment and quarter]-->d\nc[headcount plan by team for next year]-->d";
 
@@ -1122,7 +1318,13 @@ mod tests {
         // keeps the next one, and everything lands on the printed grid.
         assert_eq!(ay, node_xy(&tikz, "b").1);
         assert_eq!(ay, node_xy(&tikz, "c").1);
-        assert!((dy - (ay - DY)).abs() < 1e-9, "rank axis untouched: {dy} {ay}");
+        // The join sits one compact row (its own height plus the gap)
+        // below the wide row; rows never slide across the flow.
+        let pitch = 2.0 * crate::layout::NODE_HALF_H + crate::layout::MIN_GAP_CM;
+        assert!(
+            (ay - dy - pitch).abs() < 1e-9,
+            "compact rank pitch: {dy} {ay} (pitch {pitch})"
+        );
         assert_eq!(dx, 0.0, "the lone node of its rank keeps the axis");
         for (x, y) in [(ax, ay), (bx, ay), (cx, ay), (dx, dy)] {
             assert!(on_grid(x) && on_grid(y), "on grid: {x},{y}");
@@ -1350,11 +1552,169 @@ mod tests {
                 "subgraph",
                 "graph TD\nsubgraph ours[Our box]\na[a short one]-->b[a much longer label here]\nend\nb-->c[tail]",
             ),
+            ("stratum", STRATUM_FIG),
+            ("one row tall", "graph TD\na[x]-->b[y]"),
+            (
+                "wide title, centre entry",
+                "graph TD\nsubgraph box[An extremely long group title that spans the whole frame]\ninner[inner node]\nend\nabove[above]-->inner",
+            ),
             ("chain", "graph TD\na[alpha]-->b[beta]-->c[gamma]"),
         ] {
             let tikz = flowchart_to_tikz(src, 1).unwrap();
             crate::layout::probe::assert_clear(what, &tikz);
+            crate::layout::probe::assert_titles_clear(what, &tikz);
         }
+    }
+
+    #[test]
+    fn frame_title_moves_out_of_an_incoming_edge() {
+        // The stratum defect: the arrow from the black boundary bar runs
+        // straight down into the engine frame, and the frame's title
+        // used to sit right under it. A title is an obstacle, so it
+        // takes a corner no edge segment crosses — here the bottom band.
+        let tikz = flowchart_to_tikz(STRATUM_FIG, 1).unwrap();
+        crate::layout::probe::assert_titles_clear("stratum", &tikz);
+        let title = tikz
+            .lines()
+            .find(|l| l.contains("Unmodified libSQL"))
+            .expect("engine title emitted");
+        assert!(
+            !title.contains("anchor=north west"),
+            "the top-left corner is crossed, so the title moves: {title}"
+        );
+        // And it is still inside its frame.
+        let items = crate::layout::probe::items(&tikz);
+        let title_box = items
+            .iter()
+            .find(|i| i.what.starts_with("title Unmodified"))
+            .unwrap()
+            .rect;
+        let frame = items
+            .iter()
+            .filter(|i| i.what == "frame")
+            .map(|i| i.rect)
+            .find(|r| r.1 < title_box.1 && title_box.3 < r.3)
+            .expect("a frame holds the title");
+        assert!(
+            frame.0 <= title_box.0 && title_box.2 <= frame.2,
+            "title inside its frame: {title_box:?} {frame:?}"
+        );
+    }
+
+    #[test]
+    fn frame_title_never_crosses_even_when_every_corner_is_busy() {
+        // Two edges enter the same frame from above, one at each side,
+        // with a title wide enough to cover both: the top band has no
+        // free corner, so the title takes the bottom band and every
+        // segment stays out of it.
+        let src = "graph TD\nsubgraph f[a title that is wide enough to cover the whole frame width]\nm[l]\nend\nl[entry one]\nr[entry two]\nl-->m\nr-->m";
+        let tikz = flowchart_to_tikz(src, 1).unwrap();
+        crate::layout::probe::assert_titles_clear("both sides busy", &tikz);
+        // Nothing overlaps either: the title box is a box like any other.
+        crate::layout::probe::assert_clear("both sides busy", &tikz);
+    }
+
+    #[test]
+    fn rank_pitch_is_compact_and_grows_only_for_labels() {
+        // Three one-line nodes in a row: no labels, so the pitch is the
+        // node height plus the minimum gap — not the old fixed 2.4cm.
+        let tight = 2.0 * crate::layout::NODE_HALF_H + crate::layout::MIN_GAP_CM;
+        let tikz = flowchart_to_tikz("graph TD\na[alpha]-->b[beta]-->c[gamma]", 1).unwrap();
+        let (_, ay) = node_xy(&tikz, "a");
+        let (_, by) = node_xy(&tikz, "b");
+        let (_, cy) = node_xy(&tikz, "c");
+        assert!((ay - by - tight).abs() < 1e-9, "one-line pitch: {ay} {by}");
+        assert!((by - cy - tight).abs() < 1e-9, "one-line pitch: {by} {cy}");
+        assert!(tight < DY, "compacter than the old pitch: {tight} vs {DY}");
+        // A labelled edge needs its label between the rows, and only
+        // that pair pays for it.
+        let labelled = 2.0
+            * (crate::layout::NODE_HALF_H
+                + crate::layout::ABOVE_OFFSET
+                + crate::layout::LABEL_HALF_H
+                + crate::layout::MIN_GAP_CM);
+        // Rows are stacked on the printed grid, outward: 2.76 prints 2.8.
+        let want = (labelled.max(tight) / crate::layout::GRID_CM).ceil() * crate::layout::GRID_CM;
+        let tikz = flowchart_to_tikz("graph TD\na[alpha]-->|go| b[beta]\nb-->c[gamma]", 1).unwrap();
+        let (_, ay) = node_xy(&tikz, "a");
+        let (_, by) = node_xy(&tikz, "b");
+        let (_, cy) = node_xy(&tikz, "c");
+        assert!(
+            (ay - by - want).abs() < 1e-9,
+            "labelled pitch: {ay} {by} (want {want})"
+        );
+        assert!((by - cy - tight).abs() < 1e-9, "unlabelled pair stays tight: {by} {cy}");
+        // The label clears the box above it by the minimum gap.
+        let items = crate::layout::probe::items(&tikz);
+        let a_box = items.iter().find(|i| i.what == "node a").unwrap().rect;
+        let go = items.iter().find(|i| i.what == "label go").unwrap().rect;
+        assert!(a_box.1 - go.3 >= crate::layout::MIN_GAP_CM - 1e-9, "{a_box:?} {go:?}");
+        crate::layout::probe::assert_clear("labelled chain", &tikz);
+    }
+
+    #[test]
+    fn stacked_frames_hug_their_ranks() {
+        // The stratum figure's whole point: two frames and the black bar
+        // between them, all one gap apart rather than one old pitch each.
+        let tikz = flowchart_to_tikz(STRATUM_FIG, 1).unwrap();
+        let items = crate::layout::probe::items(&tikz);
+        let frames: Vec<_> = items
+            .iter()
+            .filter(|i| i.what == "frame")
+            .map(|i| i.rect)
+            .collect();
+        let bar = items
+            .iter()
+            .find(|i| i.what == "node boundary")
+            .unwrap()
+            .rect;
+        for f in &frames {
+            let near = if f.3 < bar.1 { f.3 } else { f.1 };
+            let far = if f.3 < bar.1 { bar.1 } else { bar.3 };
+            let gap = (near - far).abs();
+            assert!(
+                gap >= crate::layout::MIN_GAP_CM - 1e-9 && gap <= 1.0,
+                "frame-to-bar gap is compact: {gap} ({f:?} vs {bar:?})"
+            );
+        }
+        // The three nodes inside the upper frame are one pitch apart.
+        let tight = 2.0 * crate::layout::NODE_HALF_H + crate::layout::MIN_GAP_CM;
+        let (_, ay) = node_xy(&tikz, "api");
+        let (_, ly) = node_xy(&tikz, "logic");
+        let (_, dy) = node_xy(&tikz, "ddl");
+        assert!((ay - ly - tight).abs() < 1e-9 && (ly - dy - tight).abs() < 1e-9, "{ay} {ly} {dy}");
+        // The engine frame's title had to move to its bottom band (the
+        // boundary arrow enters from the top), so the *bottom* pays for
+        // the band and the top keeps only the frame margin. Reserving
+        // the band on the wrong side is what left a 2.0cm hole between
+        // the black bar and the frame.
+        let store = items
+            .iter()
+            .find(|i| i.what == "node store")
+            .unwrap()
+            .rect;
+        let engine = frames
+            .iter()
+            .copied()
+            .find(|f| f.1 < store.1 && store.3 < f.3)
+            .expect("a frame holds the store");
+        let above = (store.3 - engine.3).abs();
+        let below = (store.1 - engine.1).abs();
+        assert!(
+            (above - crate::layout::FRAME_BOTTOM_PAD).abs() < 1e-9 && below > above,
+            "band under the title, margin above: {engine:?} {store:?}"
+        );
+        // ... so the rank pitch into that frame is the boxes plus the
+        // margin and the minimum gap, snapped outward to the grid.
+        let want = ((2.0 * crate::layout::NODE_HALF_H
+            + crate::layout::FRAME_BOTTOM_PAD
+            + crate::layout::MIN_GAP_CM)
+            / crate::layout::GRID_CM)
+            .ceil()
+            * crate::layout::GRID_CM;
+        let (_, by) = node_xy(&tikz, "boundary");
+        let (_, sy) = node_xy(&tikz, "store");
+        assert!((by - sy - want).abs() < 1e-9, "boundary-to-store pitch {by} {sy} (want {want})");
     }
 
     #[test]

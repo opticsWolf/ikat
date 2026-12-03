@@ -1,5 +1,7 @@
 """End-to-end tests for the thin layer (run against maturin develop)."""
 
+import math
+
 import ikat
 from ikat import (
     barchart_to_tikz,
@@ -185,6 +187,109 @@ def test_stratum_frames_wrap_members_and_clear_the_bar():
     assert boundary[1] - engine[3] >= MIN_GAP - 1e-9, (boundary, engine)
     assert engine[0] < store[0] and store[2] < engine[2], (store, engine)
     assert engine[1] < store[1] and store[3] < engine[3], (store, engine)
+
+
+TITLE_H = 0.3
+
+
+def _title_box(tikz, needle):
+    """(x0, y0, x1, y1) of a frame title, from its corner anchor."""
+    line = next(l for l in tikz.splitlines() if needle in l and "anchor=" in l)
+    x, y = (float(v) for v in line.split(" at (")[1].split(")")[0].split(","))
+    text = line[line.rindex("{") + 1 : line.rindex("}")]
+    w = max(_glyphs(seg) for seg in text.split("\\\\")) * CHAR_CM
+    anchor = line.split("anchor=")[1].split(",")[0]
+    x0, x1 = (x, x + w) if "west" in anchor else (x - w, x)
+    y0, y1 = (y - TITLE_H, y) if "north" in anchor else (y, y + TITLE_H)
+    return (x0, y0, x1, y1)
+
+
+def _segments(tikz):
+    """Straight edge segments: node ids resolved to their centres."""
+    centres = {}
+    for line in tikz.splitlines():
+        tok = line.strip()
+        if tok.startswith("\\node (") and " at (" in tok:
+            node_id = tok.split("(", 1)[1].split(")", 1)[0]
+            x, y = (float(v) for v in tok.split(" at (")[1].split(")")[0].split(","))
+            centres[node_id] = (x, y)
+    out = []
+    for line in tikz.splitlines():
+        tok = line.strip()
+        if not tok.startswith("\\draw[") or " rectangle " in tok:
+            continue
+        path = tok.split("] ", 1)[1]
+        pts = []
+        for raw in path.split("node[")[0].split("(")[1:]:
+            name = raw.split(")")[0]
+            if name in centres:
+                pts.append(centres[name])
+            elif "," in name:
+                pts.append(tuple(float(v) for v in name.split(",")))
+        out.extend(zip(pts, pts[1:]))
+    return out
+
+
+def _seg_hits_rect(r, a, b):
+    def orient(p, q, s):
+        return (q[0] - p[0]) * (s[1] - p[1]) - (q[1] - p[1]) * (s[0] - p[0])
+
+    def on_seg(p, q, s):
+        return (min(p[0], q[0]) <= s[0] <= max(p[0], q[0])
+                and min(p[1], q[1]) <= s[1] <= max(p[1], q[1]))
+
+    corners = [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])]
+    for p in (a, b):
+        if r[0] <= p[0] <= r[2] and r[1] <= p[1] <= r[3]:
+            return True
+    for u, v in zip(corners, corners[1:] + corners[:1]):
+        o1, o2 = orient(a, b, u), orient(a, b, v)
+        o3, o4 = orient(u, v, a), orient(u, v, b)
+        if (o1 > 0) != (o2 > 0) and (o3 > 0) != (o4 > 0):
+            return True
+        if o1 == 0 and on_seg(a, b, u):
+            return True
+    return False
+
+
+def test_frame_title_takes_a_corner_no_edge_enters():
+    # The stratum defect: the arrow into the engine frame ran straight
+    # through that frame's title. A title is an obstacle, so it moves to
+    # the frame side no edge enters from, and no segment strikes it.
+    tikz = flowchart_to_tikz(STRATUM_FIG)
+    title = _title_box(tikz, "Unmodified libSQL")
+    segs = _segments(tikz)
+    assert segs, "the figure draws edges"
+    for a, b in segs:
+        assert not _seg_hits_rect(title, a, b), (title, a, b)
+    line = next(l for l in tikz.splitlines() if "Unmodified libSQL" in l)
+    assert "anchor=north west" not in line, line
+    # The edge enters the frame from above, so the title took the
+    # bottom band: below the store box it names the frame for.
+    store = _node_box(tikz, "store")
+    assert title[3] <= store[1], (title, store)
+
+
+def _centre(tikz, node_id):
+    """Placed centre of one emitted node."""
+    line = next(l for l in tikz.splitlines() if f"({node_id}) at (" in l)
+    x, rest = line.split(" at (", 1)[1].split(",", 1)
+    return (float(x), float(rest.split(")")[0]))
+
+
+def test_rank_pitch_is_compact_and_grows_only_for_labels():
+    # No edge labels: the pitch is the node height plus the gap.
+    tight = 2 * HALF_H_FLOOR + MIN_GAP
+    tikz = flowchart_to_tikz("graph TD\na[alpha]-->b[beta]-->c[gamma]")
+    (_, ay), (_, by), (_, cy) = (_centre(tikz, i) for i in ("a", "b", "c"))
+    assert abs(ay - by - tight) < 1e-9 and abs(by - cy - tight) < 1e-9, (ay, by, cy)
+    # A labelled edge needs its label's room, and only that pair pays.
+    labelled = 2 * (HALF_H_FLOOR + 0.32 + 0.21 + MIN_GAP)
+    want = math.ceil(labelled / 0.1 - 1e-9) * 0.1  # rows snap outward
+    tikz = flowchart_to_tikz("graph TD\na[alpha]-->|go| b[beta]\nb-->c[gamma]")
+    (_, ay), (_, by), (_, cy) = (_centre(tikz, i) for i in ("a", "b", "c"))
+    assert abs(ay - by - want) < 1e-9, (ay, by, want)
+    assert abs(by - cy - tight) < 1e-9, (by, cy)
 
 
 def test_empty_bib_name_omits_bibliography():

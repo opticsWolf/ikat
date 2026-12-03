@@ -119,6 +119,11 @@ pub(crate) const FRAME_TOP_PAD: f64 = 0.65;
 /// historical 0.7cm-below-center margin, expressed against the box.
 pub(crate) const FRAME_BOTTOM_PAD: f64 = 0.25;
 
+/// Height (cm) of a frame's `\footnotesize` title line: the text the
+/// inside-edge label draws, and the part of `FRAME_TOP_PAD` (0.65) the
+/// band holds next to the member box.
+pub(crate) const FRAME_TITLE_H: f64 = 0.3;
+
 /// Frame air (cm) to the left and right of the member boxes. A frame
 /// used to sit a fixed 1.2cm from the member *centers*, which cut
 /// through every node box wider than that (the box model floors at
@@ -230,11 +235,13 @@ pub(crate) fn snap_cm(v: f64) -> f64 {
 /// rounding a frame must use so the one-decimal coordinates it prints
 /// can never shrink it inside a member box.
 fn snap_lo(v: f64) -> f64 {
-    (v / GRID_CM).floor() * GRID_CM
+    // The epsilon keeps an exact grid value on the grid: 0.45+0.25 is
+    // 0.7000000000000001 cm, and flooring that would lose a step.
+    ((v / GRID_CM) + 1e-9).floor() * GRID_CM
 }
 
 fn snap_hi(v: f64) -> f64 {
-    (v / GRID_CM).ceil() * GRID_CM
+    ((v / GRID_CM) - 1e-9).ceil() * GRID_CM
 }
 
 /// `(lo, hi)` extent of one rank's boxes along the cross axis.
@@ -390,6 +397,38 @@ pub(crate) fn separate_rows(rank: &[usize], along: &mut [f64], up: &[f64], down:
     moved
 }
 
+/// Compact rank stacking: rows sit the sum of their box extents plus
+/// `MIN_GAP_CM` apart, not on a fixed pitch, and a pair that carries an
+/// edge label gets the label's own room — that is the only place the
+/// label can stand, so only labelled pairs pay for it.
+///
+/// `up[k]`/`down[k]` are row `k`'s largest half-extents towards and away
+/// from the origin (frame bands included), `labelled[k]` says an edge
+/// label sits between rows `k` and `k+1`. Row 0 stays at 0 and every
+/// following row is pushed away from the origin and snapped *outward*,
+/// so the printed grid can never close a gap and the stack is
+/// deterministic.
+pub(crate) fn stack_rows(up: &[f64], down: &[f64], labelled: &[bool]) -> Vec<f64> {
+    let n = up.len().min(down.len());
+    let mut y = vec![0.0f64; n];
+    for k in 1..n {
+        let mut pitch = down[k - 1] + up[k] + MIN_GAP_CM;
+        if labelled.get(k - 1).copied().unwrap_or(false) {
+            // A label stands `ABOVE_OFFSET` above its line's midpoint and
+            // is `2 * LABEL_HALF_H` tall: with pitch P its top is
+            // `(y_above + y_below)/2 + ABOVE_OFFSET + LABEL_HALF_H`, and
+            // that must clear the row above by `MIN_GAP_CM` — which for a
+            // vertical edge gives P/2 >= down + ABOVE_OFFSET +
+            // LABEL_HALF_H + MIN_GAP_CM.
+            let labelled_pitch =
+                2.0 * (down[k - 1] + ABOVE_OFFSET + LABEL_HALF_H + MIN_GAP_CM);
+            pitch = pitch.max(labelled_pitch);
+        }
+        y[k] = snap_lo(y[k - 1] - pitch);
+    }
+    y
+}
+
 /// Route one edge around non-endpoint node boxes.
 ///
 /// Returns `None` when the straight segment is already clear — the
@@ -461,14 +500,13 @@ pub(crate) fn cluster_box(pts: &[(f64, f64)]) -> Option<((f64, f64, f64, f64), (
 }
 
 /// The frame as an obstacle: member boxes (width *and* the real line
-/// height) plus `FRAME_SIDE_PAD` air, the title band above and the
-/// margin below. Extents come from the member boxes, so a two-line
-/// member grows the frame instead of spilling out of it, and a member
-/// box is always *inside* the frame — the old fixed 1.2cm margin cut
-/// through every node wider than it, which is the frame-collision the
-/// stratum figure shows. The title band (`FRAME_TOP_PAD`) is the
-/// frame's own clearance from the rank above: the same numbers
-/// `separate_rows` reserves for it. Rects snap outward to the printed
+/// height) plus `FRAME_SIDE_PAD` air, the title band on one side and
+/// the margin on the other. Extents come from the member boxes, so a
+/// two-line member grows the frame instead of spilling out of it, and a
+/// member box is always *inside* the frame — the old fixed 1.2cm margin
+/// cut through every node wider than it. The band (`FRAME_TOP_PAD`) is
+/// the frame's own clearance from the rank on that side: the same
+/// numbers the placement reserves. Rects snap outward to the printed
 /// grid, so the one-decimal coordinates TikZ draws can never round a
 /// member box out through its frame.
 pub(crate) fn cluster_box_fit_h(
@@ -476,6 +514,39 @@ pub(crate) fn cluster_box_fit_h(
     half_ws: &[f64],
     half_hs: &[f64],
     title_w: f64,
+) -> Option<((f64, f64, f64, f64), (f64, f64))> {
+    cluster_box_fit_side(pts, half_ws, half_hs, title_w, TitleSide::Top)
+}
+
+/// Which inside edge of a frame carries its title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TitleSide {
+    /// Band above the top member boxes (the historical position).
+    Top,
+    /// Band below the bottom member boxes: used when every top corner
+    /// would sit under an incoming edge, so the title moves to the
+    /// frame side no edge enters from.
+    Bottom,
+}
+
+/// A frame rect plus where its title goes and whether the text needs a
+/// white knockout (nothing was clear — legible beats absent).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FrameTitle {
+    pub rect: (f64, f64, f64, f64),
+    pub at: (f64, f64),
+    pub anchor: &'static str,
+    pub knockout: bool,
+}
+
+/// Frame rect with the title band on `side`, plus the title anchor for
+/// that side's left corner.
+pub(crate) fn cluster_box_fit_side(
+    pts: &[(f64, f64)],
+    half_ws: &[f64],
+    half_hs: &[f64],
+    title_w: f64,
+    side: TitleSide,
 ) -> Option<((f64, f64, f64, f64), (f64, f64))> {
     if pts.is_empty() {
         return None;
@@ -498,7 +569,7 @@ pub(crate) fn cluster_box_fit_h(
         yt = yt.max(p.1 + hh(i));
         yb = yb.min(p.1 - hh(i));
     }
-    // Inside-top title runs right from x0: stretch for it too, and
+    // The title runs from x0 to the right: stretch for it too, and
     // stretch symmetrically — a title wider than its group grows the
     // frame around the members instead of pushing one edge out.
     let need = 0.1 + title_w + 0.2;
@@ -508,8 +579,105 @@ pub(crate) fn cluster_box_fit_h(
         x1 = centre + need / 2.0;
     }
     let (x0, x1) = (snap_lo(x0), snap_hi(x1));
-    let (yt, yb) = (snap_hi(yt + FRAME_TOP_PAD), snap_lo(yb - FRAME_BOTTOM_PAD));
-    Some(((x0, yt, x1, yb), (x0 + 0.1, yt - 0.1)))
+    // The y edges snap *inward*: outward rounding would grow the frame
+    // past the envelope the placement reserved for it and eat the very
+    // gap `stack_rows` established, while inward rounding still
+    // contains the member boxes (the band is 0.65 and the margin 0.25,
+    // both well over one grid step) and still holds the title.
+    let (yt, yb) = match side {
+        TitleSide::Top => (
+            snap_lo(yt + FRAME_TOP_PAD),
+            snap_hi(yb - FRAME_BOTTOM_PAD),
+        ),
+        TitleSide::Bottom => (
+            snap_lo(yt + FRAME_BOTTOM_PAD),
+            snap_hi(yb - FRAME_TOP_PAD),
+        ),
+    };
+    match side {
+        TitleSide::Top => Some(((x0, yt, x1, yb), (x0 + 0.1, yt - 0.1))),
+        TitleSide::Bottom => Some(((x0, yt, x1, yb), (x0 + 0.1, yb + 0.1))),
+    }
+}
+
+/// The box a frame title occupies, for a frame rect, a width and a
+/// side/alignment: `(left, bottom, right, top)` in screen coords, i.e.
+/// the same (min-x, min-y, max-x, max-y) convention the probe uses.
+fn title_box(r: (f64, f64, f64, f64), title_w: f64, side: TitleSide, right: bool) -> (f64, f64, f64, f64) {
+    let (x0, x1) = if right {
+        (r.2 - 0.1 - title_w, r.2 - 0.1)
+    } else {
+        (r.0 + 0.1, r.0 + 0.1 + title_w)
+    };
+    match side {
+        TitleSide::Top => (x0, r.1 - 0.1 - FRAME_TITLE_H, x1, r.1 - 0.1),
+        TitleSide::Bottom => (x0, r.3 + 0.1, x1, r.3 + 0.1 + FRAME_TITLE_H),
+    }
+}
+
+/// Frame rect and title placement for a group, with the title treated
+/// as an obstacle like any other box: the first inside corner no edge
+/// segment crosses wins, in the order top-left, top-right, then the
+/// bottom band's left and right. A frame whose title is wider than its
+/// group has no clear corner — the bottom corners still work, because
+/// the band moves to the frame side no edge enters from. When even that
+/// fails the title keeps the historical top-left spot with a white
+/// knockout, and the picture stays legible instead of dropping the
+/// label.
+pub(crate) fn frame_with_title(
+    pts: &[(f64, f64)],
+    half_ws: &[f64],
+    half_hs: &[f64],
+    title_w: f64,
+    prefer: TitleSide,
+    segs: &[((f64, f64), (f64, f64))],
+) -> Option<FrameTitle> {
+    let clear = |r: (f64, f64, f64, f64)| {
+        !segs
+            .iter()
+            .any(|(a, b)| seg_hits_rect(a.0, a.1, b.0, b.1, r))
+    };
+    // The preferred side first (it is the one whose band the placement
+    // reserved), then the other side, each left corner before right.
+    let other = match prefer {
+        TitleSide::Top => TitleSide::Bottom,
+        TitleSide::Bottom => TitleSide::Top,
+    };
+    for side in [prefer, other] {
+        let Some((rect, _)) = cluster_box_fit_side(pts, half_ws, half_hs, title_w, side) else {
+            return None;
+        };
+        for right in [false, true] {
+            let t = title_box(rect, title_w, side, right);
+            if clear(t) {
+                let (anchor, at) = match (side, right) {
+                    (TitleSide::Top, false) => ("north west", (rect.0 + 0.1, rect.1 - 0.1)),
+                    (TitleSide::Top, true) => ("north east", (rect.2 - 0.1, rect.1 - 0.1)),
+                    (TitleSide::Bottom, false) => ("south west", (rect.0 + 0.1, rect.3 + 0.1)),
+                    (TitleSide::Bottom, true) => ("south east", (rect.2 - 0.1, rect.3 + 0.1)),
+                };
+                return Some(FrameTitle {
+                    rect,
+                    at,
+                    anchor,
+                    knockout: false,
+                });
+            }
+        }
+    }
+    // Every corner is crossed: keep the preferred side — the band the
+    // placement reserved — and knock the text out of whatever runs under
+    // it. Legible beats moved into a margin nobody reserved.
+    let (rect, at) = cluster_box_fit_side(pts, half_ws, half_hs, title_w, prefer)?;
+    Some(FrameTitle {
+        rect,
+        at,
+        anchor: match prefer {
+            TitleSide::Top => "north west",
+            TitleSide::Bottom => "south west",
+        },
+        knockout: true,
+    })
 }
 
 #[cfg(test)]
@@ -522,11 +690,6 @@ pub(crate) mod probe {
 
     use super::*;
     use std::collections::HashMap;
-
-    /// Height (cm) of a frame's `\footnotesize` title line: the text
-    /// the inside-top label draws, and what `FRAME_TOP_PAD` (0.65)
-    /// holds above the member box.
-    const FRAME_TITLE_H: f64 = 0.3;
 
     /// One placed element and its box.
     #[derive(Debug)]
@@ -604,6 +767,67 @@ pub(crate) mod probe {
         nth_xy(s, 1)
     }
 
+    /// Every straight edge segment an emitted picture draws, in placed
+    /// coordinates: node ids resolve to their centres, literal `x,y`
+    /// tokens resolve to themselves, and a rerouted polyline contributes
+    /// one segment per leg. `rectangle` frames and `midway` labels are
+    /// not edges.
+    pub(crate) fn segments(tikz: &str) -> Vec<((f64, f64), (f64, f64))> {
+        let mut centres: HashMap<&str, (f64, f64)> = HashMap::new();
+        for line in tikz.lines() {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("\\node (") {
+                if let Some((id, _)) = rest.split_once(')') {
+                    if let Some(xy) = at_xy(rest) {
+                        centres.insert(id, xy);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for line in tikz.lines() {
+            let t = line.trim();
+            if !t.starts_with("\\draw[") || t.contains(" rectangle ") {
+                continue;
+            }
+            let path = match t.split_once("] ") {
+                Some((_, p)) => p,
+                None => continue,
+            };
+            let mut pts: Vec<(f64, f64)> = Vec::new();
+            for tok in path.split('(').skip(1) {
+                let end = match tok.split(')').next() {
+                    Some(e) => e,
+                    None => continue,
+                };
+                if let Some(p) = resolve(end, &centres) {
+                    pts.push(p);
+                }
+            }
+            for w in pts.windows(2) {
+                out.push((w[0], w[1]));
+            }
+        }
+        out
+    }
+
+    /// Panic when any frame title is struck by an edge. A title is an
+    /// obstacle like a node box: no segment may pass through it.
+    pub(crate) fn assert_titles_clear(what: &str, tikz: &str) {
+        let items = items(tikz);
+        let segs = segments(tikz);
+        for it in items.iter().filter(|i| i.what.starts_with("title ")) {
+            for (a, b) in &segs {
+                assert!(
+                    !seg_hits_rect(a.0, a.1, b.0, b.1, it.rect),
+                    "{what}: {} {:?} is crossed by edge {a:?}->{b:?}\n{tikz}",
+                    it.what,
+                    it.rect
+                );
+            }
+        }
+    }
+
     /// An endpoint token: a node id, or a literal `x,y`.
     fn resolve(tok: &str, centres: &HashMap<&str, (f64, f64)>) -> Option<(f64, f64)> {
         let tok = tok.trim();
@@ -651,17 +875,28 @@ pub(crate) mod probe {
                 let (Some((x, y)), Some(text)) = (at_xy(t), braced(t)) else {
                     continue;
                 };
-                // A frame title is anchored north-west: it grows right
-                // and down from the point, so it is not a centred box.
-                if t.contains("anchor=north west") {
+                // Marker circles (`[*]` start/end) carry no text: nothing
+                // to collide with a label.
+                if text.trim().is_empty() {
+                    continue;
+                }
+                // A frame title is anchored at a corner: it grows away
+                // from that corner, so it is not a centred box.
+                if let Some(anchor) = t.split("anchor=").nth(1).and_then(|a| a.split(',').next()) {
+                    let w = est_w(text);
+                    let (x0, x1) = if anchor.contains("west") {
+                        (x, x + w)
+                    } else {
+                        (x - w, x)
+                    };
+                    let (yb, yt) = if anchor.contains("north") {
+                        (y - FRAME_TITLE_H, y)
+                    } else {
+                        (y, y + FRAME_TITLE_H)
+                    };
                     out.push(Item {
                         what: format!("title {text}"),
-                        rect: (
-                            x,
-                            y - FRAME_TITLE_H,
-                            x + est_w(text),
-                            y,
-                        ),
+                        rect: (x0, yb, x1, yt),
                     });
                     continue;
                 }
@@ -953,9 +1188,18 @@ mod tests {
             (r.3 - (-NODE_HALF_H - FRAME_BOTTOM_PAD)).abs() < 1e-9,
             "margin below the box: {r:?}"
         );
-        // A two-line member grows the frame with the box.
-        let (r2, _) = cluster_box_fit_h(&pts, &half_ws, &[0.54], 0.0).unwrap();
-        assert!(r2.1 > r.1 && r2.3 < r.3, "taller member, taller frame: {r2:?}");
+        // A multi-line member grows the frame with the box (in grid
+        // steps: the band never shrinks below its title).
+        let (r2, _) = cluster_box_fit_h(&pts, &half_ws, &[node_half_h("one\\\\two")], 0.0).unwrap();
+        assert!(r2.1 >= NODE_HALF_H + FRAME_TOP_PAD - 1e-9, "band kept: {r2:?}");
+        assert!(r2.3 <= -(NODE_HALF_H + FRAME_BOTTOM_PAD) + 1e-9, "margin kept: {r2:?}");
+        let (r4, _) = cluster_box_fit_h(&pts, &half_ws, &[node_half_h("a\\\\b\\\\c\\\\d")], 0.0).unwrap();
+        assert!(r4.1 > r.1 && r4.3 < r.3, "taller member, taller frame: {r4:?}");
+        // The frame contains every member box it drew around.
+        for hh in [NODE_HALF_H, node_half_h("a\\\\b\\\\c\\\\d")] {
+            let (rf, _) = cluster_box_fit_h(&pts, &half_ws, &[hh], 0.0).unwrap();
+            assert!(rf.1 >= hh && rf.3 <= -hh, "member inside: {rf:?} half={hh}");
+        }
         // The default baseline (the comparison the emitter reports
         // against) is exactly this member-aware default.
         assert_eq!(cluster_box(&pts), Some((r, (r.0 + 0.1, r.1 - 0.1))));
@@ -964,6 +1208,17 @@ mod tests {
         let (c2, c3) = ((r2.0 + r2.2) / 2.0, (r3.0 + r3.2) / 2.0);
         assert!((c2 - c3).abs() < 1e-9, "title grows both sides: {r3:?}");
         assert!(r3.2 - r3.0 >= 20.0, "title fits: {r3:?}");
+        // The bottom band mirror-images the top one, for a title that
+        // had to move away from an incoming edge.
+        let (rb, _) = cluster_box_fit_side(&pts, &half_ws, &half_hs, 0.0, TitleSide::Bottom).unwrap();
+        assert!(
+            (rb.3 - (-NODE_HALF_H - FRAME_TOP_PAD)).abs() < 1e-9,
+            "bottom band: {rb:?}"
+        );
+        assert!(
+            (rb.1 - (NODE_HALF_H + FRAME_BOTTOM_PAD)).abs() < 1e-9,
+            "top margin when the band is below: {rb:?}"
+        );
     }
 
     #[test]

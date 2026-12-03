@@ -70,9 +70,12 @@ Layout: flowcharts layered BFS; sequences one row per message;
 states reuse the flowchart placer (layout first, boxes second).
 One box model everywhere: width from the widest label line, height
 from the real line count, group frames measured from member boxes
-(title band included) and treated as obstacles, siblings separated
-across a rank and ranks separated along it by 0.4cm of air, and a
-dark fill (`{{}}`) carrying light text on every line.
+and treated as obstacles — the title band follows the title, and the
+title takes a corner no edge enters (top for a frame whose edges
+leave downwards, otherwise the bottom band). Siblings are separated
+across a rank and ranks along it on their real heights plus 0.4cm of
+air, with room for an edge label only where a label actually sits;
+a dark fill (`{{}}`) carries light text on every line.
 
 ## Float attributes (per element)
 

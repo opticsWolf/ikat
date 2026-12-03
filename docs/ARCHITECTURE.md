@@ -1,6 +1,6 @@
 # ikat architecture
 
-Version 0.13.7 · 2026-12-02 · 248 cargo + 147 pytest green.
+Version 0.13.7 · 2026-12-03 · 253 cargo + 149 pytest green.
 
 Per-module test counts are deliberately not recorded here — they go
 stale every release that adds a test, which is every release.
@@ -224,6 +224,37 @@ the paper's precompiled figure PDFs.
   parsed from their drawn rectangle and titles from their anchor,
   and `assert_clear` allows containment but forbids a frame that
   *cuts* a box — the exact stratum defect.
+- **A title is an obstacle, not decoration** (`frame_with_title`,
+  `frame_title_spot`, `TitleSide`): the title band is a strip of the
+  frame the edges may not cross, so the side is picked from the
+  edges' own geometry — a frame whose edges leave downwards keeps its
+  title on top, one whose edge arrives from above moves it to the
+  bottom band. Corners are tried left then right, the other side
+  next; only a frame crossed on both sides falls back to the
+  preferred side with a `fill=white` knockout. The side is decided
+  *before* placement (`frame_title_spot` reads x intervals only, and
+  x does not depend on the title side), which is what lets the band
+  be reserved on the rank that will actually hold it — the pads are
+  ordered by side in one place (`cluster_box_fit_side`, and
+  `frame_extents` for the reserves), so a bottom title charges the
+  bottom rank. Applying the side twice opened a 2.0cm hole under the
+  stratum's black bar.
+- **Ranks stack on their boxes, not on a constant** (`stack_rows`):
+  row `k` sits `down[k-1] + up[k] + MIN_GAP_CM` below row `k-1`
+  (1.3cm for one-line rows, was a fixed 2.4), and only a row pair
+  that an edge label actually spans pays for the label
+  (`2 × (down + ABOVE_OFFSET + LABEL_HALF_H + MIN_GAP_CM)`), since
+  the midpoint is the only place the label can stand. Rows snap
+  outward on the 0.1cm grid; `separate_rows` stays behind them as a
+  no-op safety net so the no-overlap guarantee does not depend on
+  the stack getting every extent right.
+- **A stretched frame hands its stretch to its members**
+  (`place_nodes`): when a frame's title is wider than its member
+  span, the extra half-width is added to the members' sweep extent,
+  so a neighbour sharing the rank is separated from the frame's own
+  side edge instead of being cut by it (the state composite whose
+  name is longer than the box it wraps). Routing and the frame maths
+  keep the real boxes; only the cross-axis sweep sees the stretch.
 
 ### 3.2 `plot.rs` — data → pgfplots
 

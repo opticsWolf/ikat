@@ -77,12 +77,29 @@ pub fn tikz_node(id: &str, x: f64, y: f64, style: &str, label: &str) -> String {
     )
 }
 
-/// Cluster/composite box: rect + inside-top label (the box-label
-/// rule: half-row headroom above the top member, label tucked just
+/// Cluster/composite box: rect + inside-edge label (the box-label
+/// rule: the band is reserved above the top member, label tucked just
 /// inside — outside-above struck edge labels in review).
-pub fn cluster_rect(text: &str, r: (f64, f64, f64, f64), at: (f64, f64)) -> String {
+///
+/// `anchor` is where the label hugs its edge (`north west` for the
+/// historical inside-top-left spot, `south east` etc. for a title that
+/// had to move to a corner no edge enters); `knockout` adds the white
+/// backing used when every corner is crossed, so the text stays legible
+/// instead of being struck through.
+pub fn cluster_rect(
+    text: &str,
+    r: (f64, f64, f64, f64),
+    at: (f64, f64),
+    anchor: &str,
+    knockout: bool,
+) -> String {
+    let extra = if knockout {
+        ",fill=white,inner sep=0pt"
+    } else {
+        ""
+    };
     format!(
-        "  \\draw ({:.1},{:.1}) rectangle ({:.1},{:.1});\n  \\node[anchor=north west,font=\\footnotesize\\itshape] at ({:.1},{:.1}) {{{}}};\n",
+        "  \\draw ({:.1},{:.1}) rectangle ({:.1},{:.1});\n  \\node[anchor={anchor},font=\\footnotesize\\itshape{extra}] at ({:.1},{:.1}) {{{}}};\n",
         r.0, r.1, r.2, r.3, at.0, at.1, esc_label(text)
     )
 }

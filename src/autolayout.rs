@@ -1053,13 +1053,15 @@ mod tests {
 
     #[test]
     fn diagram_measure_matches_known_grid() {
-        // Fork on the 4.2/2.4 layered grid: siblings share a rank
-        // (side by side), the chain drops one rank, plus margins.
-        // One rank spans x=0..4.2 (coords), two ranks y=0..-2.4.
+        // Fork on the 4.2 rank grid: siblings share a rank (side by
+        // side), the chain drops one rank. Ranks are stacked on their
+        // real box heights now, so two one-line rows are 1.3cm apart
+        // (2 * 0.45 + MIN_GAP), plus the y margins.
         let src = "graph TD\na[x]-->b[y]\na-->c[z]";
         let (w, h, _) = measure_diagram(src, 1).unwrap();
         assert!((w - (4.2 + 2.0 * TIKZ_MARGIN_X)).abs() < 0.05, "w={w}");
-        assert!((h - (2.4 + 2.0 * TIKZ_MARGIN_Y)).abs() < 0.05, "h={h}");
+        let pitch = 2.0 * crate::layout::NODE_HALF_H + crate::layout::MIN_GAP_CM;
+        assert!((h - (pitch + 2.0 * TIKZ_MARGIN_Y)).abs() < 0.05, "h={h} pitch={pitch}");
     }
 
     #[test]

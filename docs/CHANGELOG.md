@@ -139,6 +139,49 @@ that produces the precompiled figure PDFs.
   heights, frame rectangles and anchored titles) and allow containment
   while forbidding a frame that *cuts* a box.
 
+### Frame titles are obstacles, rank pitch is compact (also in v0.13.7)
+
+The stratum figure still had two defects the box model could not see: the
+`boundary → store` arrow ran straight through the engine frame's title, and
+every rank sat on a fixed 2.4cm pitch, so a five-row figure carried 2–3 node
+heights of dead air. Both are general now, not figure-specific.
+
+- **A title never sits under an edge** (`layout::frame_with_title`,
+  `mermaid::frame_title_spot`): a frame's title is placed on the side
+  away from its incoming edges — top if the edges leave downwards,
+  bottom if they arrive from above — in the left corner of that side
+  when no edge segment crosses it, the right corner otherwise, and on
+  the other side when both are busy. The side is chosen before
+  placement so the band can be reserved where the title will land.
+  Only when both sides are crossed does the title keep the preferred
+  side with a `fill=white` knockout.
+- **The band follows the title** (`layout::TitleSide`,
+  `cluster_box_fit_side`): `FRAME_TOP_PAD` (0.65) is reserved on the
+  title's side and `FRAME_BOTTOM_PAD` (0.25) on the other, in the frame
+  rect *and* in the rank reserves. The rank that closes a frame from
+  the title side pays for the band; the opposite one pays the margin.
+  Frame x edges snap outward and the y edges inward, so the drawn frame
+  can never exceed the placement envelope and eat the promised gap.
+- **Compact rank stacking** (`layout::stack_rows`): the old fixed
+  2.4cm pitch is gone; a row sits `down[k-1] + up[k] + MIN_GAP_CM`
+  below its predecessor, so two one-line rows are 1.3cm apart. Only a
+  row pair that an edge label actually spans pays for the label
+  (`2 × (down + ABOVE_OFFSET + LABEL_HALF_H + MIN_GAP_CM)`), and rows
+  snap outward on the 0.1cm grid. `separate_rows` stays as a no-op
+  safety net, so the no-overlap guarantees are unchanged.
+- **Frames as obstacles, both ways**: a frame stretched by a long
+  title now hands that stretch to its members as sweep extent, so a
+  neighbour sharing the rank is no longer cut by the frame's own edge
+  (found by a state-composite test).
+- Tests: 253 cargo (was 248), 149 pytest (was 147). Both defects are
+  pinned from the emitted picture: `frame_title_moves_out_of_an_incoming_edge`,
+  `frame_title_never_crosses_even_when_every_corner_is_busy`,
+  `rank_pitch_is_compact_and_grows_only_for_labels`,
+  `stacked_frames_hug_their_ranks`, `composite_title_keeps_out_of_the_transitions`,
+  plus `test_frame_title_takes_a_corner_no_edge_enters` and
+  `test_rank_pitch_is_compact_and_grows_only_for_labels` in pytest; the
+  fixture sweep calls `assert_titles_clear` on every emitted subgraph.
+
 ## v0.13.6 — 2026-11-09
 
 Submitted-manuscript fixes: tables fit the page, symbols stop failing,

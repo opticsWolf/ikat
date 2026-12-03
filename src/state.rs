@@ -220,7 +220,22 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
                 .collect()
         })
         .collect();
-    let (xy, _, half_h) = mermaid::place_nodes(&g, &depth, &frames);
+    // Composite titles are their own box, so the band is reserved on
+    // the side the title ends up on.
+    let titles: Vec<f64> = composites
+        .iter()
+        .map(|c| mermaid::est_width(&c.name))
+        .collect();
+    let (xy, _, half_h) = mermaid::place_nodes(&g, &depth, &frames, &titles);
+    let segs: Vec<mermaid::Seg> = g
+        .edges
+        .iter()
+        .filter_map(|e| {
+            let a = g.node_idx.get(&e.from)?;
+            let b = g.node_idx.get(&e.to)?;
+            Some((xy[*a], xy[*b]))
+        })
+        .collect();
 
     let mut out = String::from(PICTURE_HEAD);
     for (i, n) in g.nodes.iter().enumerate() {
@@ -238,12 +253,13 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
         }
     }
     // Boxes second: layout is already frozen, members' coordinates
-    // are facts. Shared `cluster_box_fit_h` geometry + `cluster_rect`
+    // are facts. Shared `frame_with_title` geometry + `cluster_rect`
     // rendering — the same numbers the flowchart subgraph boxes use
     // (the box-label rule lives on the cluster box). Member heights
     // come from the same per-node model as the flowchart's, so a
-    // two-line state cannot spill out of its composite.
-    for c in &composites {
+    // two-line state cannot spill out of its composite, and the title
+    // takes a corner no transition crosses.
+    for (k, c) in composites.iter().enumerate() {
         let placed: Vec<(f64, f64, f64, f64)> = c
             .members
             .iter()
@@ -261,8 +277,9 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
         let pts: Vec<(f64, f64)> = placed.iter().map(|p| (p.0, p.1)).collect();
         let half_ws: Vec<f64> = placed.iter().map(|p| p.2).collect();
         let half_hs: Vec<f64> = placed.iter().map(|p| p.3).collect();
-        let Some((r, at)) =
-            crate::layout::cluster_box_fit_h(&pts, &half_ws, &half_hs, 0.0)
+        let (prefer, _) = mermaid::frame_title_spot(&g, &depth, &frames[k], &xy, &half_ws, titles[k]);
+        let Some(ft) =
+            crate::layout::frame_with_title(&pts, &half_ws, &half_hs, titles[k], prefer, &segs)
         else {
             return Err(Error::new(
                 format!("composite `{}` has no placed members", c.name),
@@ -270,7 +287,13 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
                 c.stmt.clone(),
             ));
         };
-        out.push_str(&crate::emit::cluster_rect(&c.name, r, at));
+        out.push_str(&crate::emit::cluster_rect(
+            &c.name,
+            ft.rect,
+            ft.at,
+            ft.anchor,
+            ft.knockout,
+        ));
     }
     for e in &g.edges {
         if let Some(lbl) = &e.label {
@@ -321,6 +344,17 @@ mod tests {
         // placed points, it never moves them.
         let ax = tikz.lines().find(|l| l.contains("\\node (A)")).unwrap().to_string();
         assert!(ax.contains("at (0.0,"), "A placed free, got: {ax}");
+    }
+
+    #[test]
+    fn composite_title_keeps_out_of_the_transitions() {
+        // Same title rule as the flowchart's subgraphs: a composite title
+        // is a box no transition may strike, and the rows inside it are
+        // stacked compactly.
+        let src = "stateDiagram-v2\nStart --> a_wide_composite_box_with_a_long_name\nstate a_wide_composite_box_with_a_long_name {\nInner --> Deeper\n}\nDeeper --> [*]";
+        let tikz = to_tikz(src, 1).unwrap();
+        crate::layout::probe::assert_clear("composite", &tikz);
+        crate::layout::probe::assert_titles_clear("composite", &tikz);
     }
 
     #[test]
