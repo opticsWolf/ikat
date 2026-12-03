@@ -559,13 +559,23 @@ CLI, MCP, and headsproof alike.
   write `fig.tex`, drive `compile_pdf`) are all `_core` calls
   since stage R3. MCP gets the source only (`standalone_figure`),
   never the binary.
-- `cli.py`: fifteen subcommands (`build weave layout check templates
-  template skeletons skeleton flowchart barchart lineplot
-  standalone skills version help`), each a thin call into the API. Plot commands take a
-  JSON payload (file or stdin) with an optional `--legend`
-  override. Stdio is reconfigured to UTF-8 so unicode error
-  echoes survive a cp1252 console. `skills` manages the bundled
-  skill packs (list/show/install into agent skill directories).
+- `cli.py`: since stage R4 a 167-line shim over `src/cli.rs`. The
+  argument tree (`build weave layout check templates template
+  skeletons skeleton flowchart barchart lineplot standalone skills
+  version help`, plus `skills list|show|install`), the subcommand
+  bodies and their output are the crate's: `_core.cli_main(argv)` is
+  the same `pub fn run` the native `[[bin]] ikat` calls, so the wheel
+  and the binary cannot drift. Two hosts, one seam — `CliIo` is
+  process stdio for the binary, `sys.stdout`/`sys.stderr`/`sys.stdin`
+  for the extension module. Plot commands take a JSON payload (file or
+  stdin) with an optional `--legend` override. Stdio is UTF-8 either
+  way: `cli.py` reconfigures the Python streams, `src/console.rs` writes
+  `WriteConsoleW` on a Windows console. The shim keeps three things
+  Python still owns — the UTF-8 stdio fix, `build_parser()` (the
+  argparse *view* of `_core.cli_spec()`, generated from the clap tree
+  for the R0 help fixture and the skill drift tests), and `ikat help`,
+  whose registry JSON is `registry.py` until stage R5 wires
+  `cli::tool_definitions_json()`.
 - `registry.py`: `TOOL_REGISTRY` — the 14 agent tools as data
   (name, description, callable, parameter specs with
   descriptions/enums/defaults, return type, annotation flags).

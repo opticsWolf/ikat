@@ -7,6 +7,66 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
+## Unreleased — R4: native CLI binary
+
+Stage R4 of the Rust port (`docs/PORT-TO-RUST.md` §7, decision 2): the
+command line moves into the crate, so `ikat` is a real binary that runs
+with no Python installed. No output changes — every flag, default,
+exit code and failure message is the one `python/ikat/cli.py` produced,
+and the R0 fixtures in `tests/fixtures/port/` (including the argparse
+`--help` text) are still byte-identical. Version untouched; the phase
+bump lands with the merge.
+
+- **`src/cli.rs`**: the clap (derive) tree for all 15 verbs plus the
+  three `skills` subcommands, and one library entry
+  `pub fn run(args) -> i32`. Every subcommand body calls the library
+  directly — `build_paths`/`build_document`, `compile_pdf`, texenv,
+  templates, skills, `fence_to_tikz`, `suggest_layout`/`apply_layout`,
+  the plot emitters — instead of marshalling through PyO3 the way the
+  argparse bodies did. Output and stdin cross a small `CliIo` seam, so
+  the binary talks to process stdio while the extension module talks to
+  `sys.stdout`/`sys.stderr`/`sys.stdin` (`pytest`'s `capsys` and a
+  monkeypatched `sys.stdin` keep working unchanged).
+- **`src/main.rs`**: `[[bin]] ikat`, `required-features = ["cli"]`, one
+  call into `cli::run`, exit with its code. `cli::run` installs
+  `src/console.rs` on Windows: `WriteConsoleW` when the handle is a
+  console, plain UTF-8 bytes when it is a pipe or a file, so cp1252
+  terminals render error echoes instead of mojibake — and no
+  `SetConsoleOutputCP` side effect on the user's shell.
+- **`_core.cli_main(argv)`** is the same `cli::run` from Python;
+  `python/ikat/cli.py` shrinks from 680 lines to the console-script
+  shim (the UTF-8 stdio fix, the `help` verb, and `build_parser()`).
+  `build_parser()` declares nothing any more: it renders
+  `_core.cli_spec()` — the same clap tree, dumped as data — into
+  argparse objects, because the R0 help fixture and the skill drift
+  tests read argparse internals. A flag therefore cannot be taught in
+  one host and missing in the other.
+- **`ikat help` stays Python's until R5**: the registry dump
+  (`llm_tool_definitions()`) belongs to `python/ikat/registry.py`, which
+  stage R5 moves. `cli::tool_definitions_json()` is the seam (returning
+  `None`, wired at merge); the native binary prints one line and exits 2
+  for `help --json`, while `cli.py` intercepts `help` and keeps today's
+  behaviour for `pip install` users.
+- **Quirks kept**: bare `ikat` prints help and exits 0, usage errors
+  exit 2, `ValueError`/`FileNotFoundError`-class failures exit 1 with
+  the message unchanged, `--author-affil A:N[,N…]` is parsed 1-based
+  with the same two error strings, `skills install` gates `--dest`
+  against `--project`, and `--template-dir` is on every head/skeleton
+  verb (R2).
+- **Python policy still consulted where it is a seam**: `skills
+  install`'s default destinations live in `src/skills.rs` now (the
+  binary needs them) with `ikat.skills.default_destinations` delegating
+  to `_core`, and the CLI asks *that name* at run time so tests can
+  monkeypatch.
+- **`release.yml` binary lane**: `cargo build --release --features cli
+  --bin ikat` on ubuntu/windows/macos, smoke-tested and attached to the
+  tag's release next to the wheels. The wheel lane is unchanged.
+- **Tests**: clap-tree unit tests (names/metavars/`store_true`/append,
+  the `--author-affil` and `--authors-max` wordings, `skills` gating,
+  `check`'s Python-shaped JSON) plus `tests/cli_binary.rs`, which runs
+  the built binary with an empty `PATH` and compares its `.tex` to
+  `_core::build_paths` — the port's "no interpreter" claim, measured.
+
 ## v0.17.0 — R3: host I/O
 
 Stage R3 of the Rust port (`docs/PORT-TO-RUST.md`, decision 5): the
