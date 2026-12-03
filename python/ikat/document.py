@@ -2,25 +2,49 @@
 
 `BuildSpec` carries everything document-specific that `ikat.toml`
 doesn't cover (diagram/plot/table registries, thanks, author,
-bibliography name, the validated `.bib` keyset). It serializes to
-JSON over the PyO3 boundary; `src/doc.rs` does the rest and returns
-`BuildResult`.
+bibliography name, the validated `.bib` keyset). Since stage R2 the
+model itself is a `#[pyclass]` in `src/model.rs` — one serde schema, no
+Python copy — so this module only resolves paths, verifies local
+figures and drives the core.
 """
 
 from __future__ import annotations
 
-import json
-from dataclasses import asdict, dataclass, field, replace
+import re as _re
+import zlib as _zlib
 from pathlib import Path
 
+from ._core import BuildResult, BuildSpec, DiagramEntry, LocalFigure
 from ._core import bib_keys as _bib_keys
 from ._core import bib_safe as _bib_safe
 from ._core import build_document as _build_document
 from ._core import error_with_file as _error_with_file
+from ._core import list_skeletons as _list_skeletons
+from ._core import list_templates as _list_templates
 from ._core import parse_config as _parse_config
+from ._core import template_path as _template_path
+from ._core import template_preset as _template_preset
+from ._core import template_presets as _template_presets
 
-import re as _re
-import zlib as _zlib
+__all__ = [
+    "BuildResult",
+    "BuildSpec",
+    "DiagramEntry",
+    "LocalFigure",
+    "TEMPLATE_PRESETS",
+    "bib_keys",
+    "bib_safe",
+    "build_document",
+    "build_from_paths",
+    "list_skeletons",
+    "list_templates",
+    "read_skeleton",
+    "read_template",
+    "spec_from_dict",
+    "template_path",
+    "template_preset",
+    "with_file",
+]
 
 
 def with_file(path: str | Path | None, head_path: str | Path | None, fn, *args):
@@ -44,99 +68,10 @@ def with_file(path: str | Path | None, head_path: str | Path | None, fn, *args):
         raise ValueError(_error_with_file(str(path), owner, str(e))) from e
 
 
-@dataclass
-@dataclass
-class LocalFigure:
-    """Host-verified local figure (0.13.4): one `![alt](target)`.
-    The Python layer resolves `target` against the manuscript dir,
-    checks existence + format, and records the verdict; the Rust
-    core trusts these entries (it never touches the filesystem).
-    Pre-fill entries to register bridge downloads explicitly."""
-    target: str  # raw `(...)` target as written (match key)
-    path: str = ""  # resolved path to embed (absolute posix)
-    page: int = 0  # `#page=N` fragment (0 = none)
-    embed: bool = False  # host verdict: float, or alt-text + note
-    note: str = ""  # human reason when embed is false
-
-
-@dataclass
-class DiagramEntry:
-    key: str
-    caption: str
-    mode: str = "precompiled"
-    path_prefix: str = "figs/tikz/"
-
-
-@dataclass
-class BuildSpec:
-    diagrams: list[DiagramEntry] = field(default_factory=list)
-    plots: list[tuple[str, str]] = field(default_factory=list)
-    plot_dir: str = "figs/"
-    table_captions: list[str] = field(default_factory=list)
-    table_specs: dict[int, str] = field(default_factory=dict)
-    plot_insert_before: str = ""
-    title_thanks: str = ""
-    author: str = "opticsWolf"
-    # M7.10 full author front matter: non-empty `authors` replaces the
-    # scalar above in the woven head; `author_affils[i]` are 0-based
-    # indices into `affiliations` (shorter = trailing authors unmarked).
-    authors: list[str] = field(default_factory=list)
-    affiliations: list[str] = field(default_factory=list)
-    author_affils: list[list[int]] = field(default_factory=list)
-    # opt-in collapse: > 0 composes the first N names + ", et al."
-    authors_max: int = 0
-    bib_name: str = "refs-paper"
-    graphicspaths: tuple[str, ...] = ("./", "figs/", "figs/tikz/")
-    bib_keys: set = field(default_factory=set)
-    preamble_override: str = ""
-    preamble_append: list[str] = field(default_factory=list)
-    skeleton: str = ""  # level-3 whole-document content; exclusive with preamble_override
-    bib_style: str = "IEEEtran"
-    plot_attrs: dict[str, str] = field(default_factory=dict)
-    # Local-figure policy (0.13.4): explicit base dir for `![alt](path)`
-    # resolution (default: the md file's parent, else CWD).
-    figure_dir: str = ""
-    # Host-verified local figures (bridge downloads go here).
-    local_figures: list[LocalFigure] = field(default_factory=list)
-
-    def to_json(self) -> str:
-        d = asdict(self)
-        d["graphicspaths"] = list(self.graphicspaths)
-        d["bib_keys"] = sorted(self.bib_keys)
-        d["table_specs"] = {str(k): v for k, v in self.table_specs.items()}
-        return json.dumps(d)
-
-
-@dataclass
-class BuildResult:
-    title: str
-    body: str
-    tex: str
-    n_diagrams: int
-    n_tables: int
-    # Weave-time figure auto-adaptations, in fence order (empty
-    # when nothing adapted). The CLI prints these to stderr.
-    notes: list[str] = field(default_factory=list)
-
-
 def spec_from_dict(raw: dict) -> BuildSpec:
     """BuildSpec from a plain dict (CLI --spec JSON, MCP spec_json).
     Unknown keys are ignored; diagrams accept entry dicts."""
-    raw = dict(raw)
-    diagrams = [
-        d if isinstance(d, DiagramEntry) else DiagramEntry(**d)
-        for d in raw.pop("diagrams", [])
-    ]
-    local_figures = [
-        f if isinstance(f, LocalFigure) else LocalFigure(**f)
-        for f in raw.pop("local_figures", [])
-    ]
-    raw["local_figures"] = local_figures
-    known = set(BuildSpec.__dataclass_fields__)
-    raw = {k: v for k, v in raw.items() if k in known}
-    if isinstance(raw.get("bib_keys"), list):
-        raw["bib_keys"] = set(raw["bib_keys"])
-    return BuildSpec(diagrams=diagrams, **raw)
+    return BuildSpec.from_dict(raw)
 
 
 _IMG_RE = _re.compile(r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
@@ -232,16 +167,19 @@ def _with_local_figures(spec: BuildSpec, md_text: str, base: Path) -> BuildSpec:
     fresh = [f for f in _resolve_local_figures(md_text, base) if f.target not in existing]
     if not fresh:
         return spec
-    return replace(spec, local_figures=[*spec.local_figures, *fresh])
+    # A copy, not a mutation: the caller's spec is theirs (the PyO3 model
+    # has no `dataclasses.replace`, and `to_dict`/`from_dict` is the same
+    # round trip `asdict` used to be).
+    out = BuildSpec.from_dict(spec.to_dict())
+    out.local_figures = [*spec.local_figures, *fresh]
+    return out
 
 
 def build_document(md_text: str, toml_src: str, spec: BuildSpec) -> BuildResult:
     # Absolute base: embedded paths must compile from any CWD.
     base = Path(spec.figure_dir) if spec.figure_dir else Path(".")
     spec = _with_local_figures(spec, md_text, base.resolve())
-    r = json.loads(_build_document(md_text, toml_src, spec.to_json()))
-    return BuildResult(r["title"], r["body"], r["tex"], r["n_diagrams"], r["n_tables"],
-                       r.get("notes", []))
+    return _build_document(md_text, toml_src, spec)
 
 
 def read_template(toml_dir: str | Path, toml_src: str) -> tuple[str, list[str]]:
@@ -275,12 +213,10 @@ def build_from_paths(md_path: str | Path, toml_path: str | Path, spec: BuildSpec
     # file the head text was read from. Inline spec strings stay
     # md-attributed (no file to point at).
     inline_head = bool(spec.preamble_override or spec.skeleton)
-    spec = replace(
-        spec,
-        preamble_override=spec.preamble_override or override,
-        preamble_append=[*spec.preamble_append, *append],
-        skeleton=spec.skeleton or skel,
-    )
+    spec = BuildSpec.from_dict(spec.to_dict())
+    spec.preamble_override = spec.preamble_override or override
+    spec.preamble_append = [*spec.preamble_append, *append]
+    spec.skeleton = spec.skeleton or skel
     md_text = Path(md_path).read_text(encoding="utf-8")
     base = Path(spec.figure_dir) if spec.figure_dir else Path(md_path).parent
     spec = _with_local_figures(spec, md_text, base.resolve())
@@ -292,73 +228,55 @@ def build_from_paths(md_path: str | Path, toml_path: str | Path, spec: BuildSpec
     return with_file(md_path, head_path, build_document, md_text, toml_src, spec)
 
 
-def _templates_dir() -> Path:
-    """Shipped `*-head.tex` library: installed package data first,
-    source tree fallback (covers `maturin develop`)."""
-    try:
-        from importlib.resources import files
-        d = files("ikat") / "templates"
-        if d.is_dir():
-            return Path(str(d))
-    except (ImportError, ModuleNotFoundError, TypeError):
-        pass
-    return Path(__file__).parent / "templates"
+def _dir_arg(template_dir: str | Path | None) -> str | None:
+    """`--template-dir`/`template_dir=` as the string the core expects."""
+    return None if template_dir is None else str(template_dir)
 
 
-def list_templates() -> list[str]:
-    """Names of shipped preamble heads (`arxiv`, `acm-sigconf`, …)."""
-    d = _templates_dir()
-    return sorted(p.stem.removesuffix("-head") for p in d.glob("*-head.tex")) if d.is_dir() else []
+def list_templates(template_dir: str | Path | None = None) -> list[str]:
+    """Names of shipped preamble heads (`arxiv`, `acm-sigconf`, …).
+
+    `template_dir` is the override library: names it adds are listed
+    next to the embedded nine, never instead of them.
+    """
+    return _list_templates(_dir_arg(template_dir))
 
 
-def list_skeletons() -> list[str]:
+def list_skeletons(template_dir: str | Path | None = None) -> list[str]:
     """Names of shipped whole-document skeletons (`skeleton-plain`)."""
-    d = _templates_dir()
-    return sorted(p.stem for p in d.glob("skeleton-*.tex")) if d.is_dir() else []
+    return _list_skeletons(_dir_arg(template_dir))
 
 
-def template_path(name: str) -> Path:
+def template_path(name: str, template_dir: str | Path | None = None) -> Path:
     """Path to a shipped head, e.g. `template_path("arxiv")`, or a
     shipped skeleton (`template_path("skeleton-plain")`). Raises
-    `FileNotFoundError` naming what is available."""
-    d = _templates_dir()
-    for cand in (d / f"{name}-head.tex", d / f"{name}.tex"):
-        if cand.is_file() and (cand.stem.endswith("-head") or cand.stem.startswith("skeleton-")):
-            return cand
-    raise FileNotFoundError(f"no ikat template {name!r}; have: {list_templates() + list_skeletons()}")
+    `FileNotFoundError` naming what is available.
+
+    Override directories win; otherwise the embedded copy is written to
+    a per-version cache directory and that path returned.
+    """
+    found = _template_path(name, _dir_arg(template_dir))
+    if found is None:
+        raise FileNotFoundError(
+            f"no ikat template {name!r}; have: "
+            f"{list_templates(template_dir) + list_skeletons(template_dir)}"
+        )
+    return Path(found)
 
 
 #: Per-template companion settings: bibliography style plus the
 #: `ikat.toml` snippet the head's comments also document. `spans`
-#: notes where a head constrains float placement (3-column).
-TEMPLATE_PRESETS: dict[str, dict[str, str]] = {
-    "arxiv": {"bib_style": "IEEEtran", "toml": ""},
-    "article-1col": {"bib_style": "IEEEtran", "toml": ""},
-    "article-2col": {"bib_style": "IEEEtran", "toml": ""},
-    "article-3col": {
-        "bib_style": "IEEEtran",
-        "toml": '[spans]\ndiagram = "column"\nplot = "column"\ntable = "column"\ndefault = "column"\n',
-    },
-    "ieee-conference": {"bib_style": "IEEEtran", "toml": ""},
-    "acm-sigconf": {
-        "bib_style": "ACM-Reference-Format",
-        "toml": "[template]\nabstract_before_maketitle = true\n",
-    },
-    "springer-llncs": {"bib_style": "splncs04", "toml": ""},
-    "elsevier": {
-        "bib_style": "elsarticle-num",
-        "toml": "[template]\nabstract_before_maketitle = true\n",
-    },
-    "aps": {
-        "bib_style": "apsrev4-2",
-        "toml": "[template]\nabstract_before_maketitle = true\n",
-    },
-}
+#: notes where a head constrains float placement (3-column). The data
+#: is Rust-owned (`src/templates.rs`); this is its dict view.
+TEMPLATE_PRESETS: dict[str, dict[str, str]] = _template_presets()
 
 
 def template_preset(name: str) -> dict[str, str]:
     """Companion settings for a shipped template (KeyError if unknown)."""
-    return TEMPLATE_PRESETS[name]
+    preset = _template_preset(name)
+    if preset is None:
+        raise KeyError(name)
+    return preset
 
 
 def bib_keys(bib_src: str) -> set:

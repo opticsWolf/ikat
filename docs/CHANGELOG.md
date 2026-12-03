@@ -7,6 +7,72 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
+## v0.16.0 — R2: data models and assets
+
+Stage R2 of the Rust port (`docs/PORT-TO-RUST.md`, decisions 3 and 4):
+the document model and the shipped assets move into the crate, and the
+Python package keeps names, not copies. Every emitted `.tex` byte is
+unchanged — `examples/ikat-paper/build.py` writes a byte-identical
+document — and `tests/test_paper.py`, `test_template`, `test_skeleton`
+and `examples/headsproof.py` stay as they were.
+
+- **One data model** (new `src/model.rs`): `BuildSpec`, `BuildResult`,
+  `DiagramEntry` and `LocalFigure` are `#[pyclass]` structs with
+  `#[derive(Serialize, Deserialize)]`, `get_all`/`set_all` properties,
+  `__repr__`, `__eq__`, `.to_dict()`, a `from_dict` classmethod and
+  keyword constructors with the dataclasses' defaults — Rust now owns
+  defaults and validation, and the serde `BuildSpec` in `doc.rs` *is*
+  this type (no second schema). Field order is the JSON key order, so
+  `to_json()` reproduces `json.dumps`' shape (`", "`/`": "`, sorted
+  `bib_keys`); `tests/fixtures/port/document_spec.txt` still matches
+  byte-for-byte. `table_specs` is a `TableSpecs` newtype so a Python
+  dict may key by `2` or `"2"` and both normalise to the JSON key the
+  weaver looks up.
+- **The Python dataclasses are gone** (`python/ikat/document.py`):
+  `BuildSpec` and friends are re-exported from `ikat._core`,
+  `to_json`/`spec_from_dict` are thin delegations, `TEMPLATE_PRESETS`
+  is the core's dict view, and `_core.build_document(md, toml, spec)`
+  takes the `BuildSpec` object and returns `BuildResult` instead of
+  JSON (no round trip, no `dataclasses.replace`). One consumer had to
+  change shape: `cli.py:_apply_authors` now assigns the front-matter
+  lists instead of `list.extend`-ing what a getter returned, because
+  pyclass fields read back copies. `tests/test_surface.py`'s
+  `spec.__dict__.update(...)` becomes `BuildSpec.from_dict(...)` — the
+  same round trip through `to_json`, the only test change.
+- **Templates are embedded** (new `src/templates.rs`): the nine heads
+  and `skeleton-plain.tex` moved from `python/ikat/templates/` to
+  `templates/` at the repo root and ride in the crate with
+  `include_str!`. `TEMPLATE_PRESETS` moved to Rust too. Lookup is per
+  name: `--template-dir`/`template_dir=`, then `IKAT_TEMPLATE_DIR`,
+  then the embedded copy (so one overridden head keeps the other
+  eight). `list_templates`, `list_skeletons`, `template_path`,
+  `template_preset` call `_core`; a `template_materialise(dir)` helper
+  writes the embedded copies out (the default cache is
+  `$TMP/ikat-templates-<version>`) so `template_path()` still returns
+  a `Path`, and `importlib.resources` is gone for templates. The wheel
+  no longer ships `ikat/templates/` — the `.pyd` carries them and a
+  clean-venv install materialises them on first use.
+- **`--template-dir DIR`** on `ikat templates`, `ikat template`,
+  `ikat skeletons` and `ikat skeleton` (argparse for now), documented
+  in the `ikat-cli` skill so the flag drift test keeps passing. The
+  flag is the owner decision in `PORT-TO-RUST.md` §9.4, so
+  `tests/fixtures/port/cli_help.txt` was regenerated as part of this
+  stage: the diff is the four usage lines, the new option's help text
+  and the `-h` column rewrap, nothing else. The other ten R0 fixtures
+  are untouched; `generate.py --check` reports them `ok`.
+- **Skills are embedded** (new `src/skills.rs`): the four `SKILL.md`
+  packs are `include_str!`-embedded, and the frontmatter parser plus
+  `skill_text`/`skill_description` live in Rust. `python/ikat/skills/`
+  keeps `SkillNotFound`, destinations and the file copy (`install`
+  now writes the text it reads from `_core`), so file I/O waits for
+  stage R3. Embedded text is published with LF endings whatever the
+  checkout uses, so `install` and the MCP resources keep matching.
+- **Tests**: 22 new Rust unit tests — model defaults and the frozen
+  JSON shape, serde round-trip, unknown-key behaviour, `table_specs`
+  key validation, entry-key errors, template lookup order
+  (arg > env > embedded), materialise idempotence, and skill
+  frontmatter (fences, block scalars, quotes, rotten packs).
+  `cargo test` 294 passed / 1 ignored, `pytest` 171 passed / 3 skipped.
 ## v0.15.0 — R1: pure text layer
 
 Stage R1 of the Rust port (`docs/PORT-TO-RUST.md`): the pure text

@@ -335,8 +335,7 @@ def test_buildspec_authors_roundtrip_and_weave():
         affiliations=["Inst One", "Inst Two"],
         author_affils=[[0], [0, 1]],
     )
-    spec2 = BuildSpec()
-    spec2.__dict__.update(json.loads(spec.to_json()))
+    spec2 = BuildSpec.from_dict(json.loads(spec.to_json()))
     assert spec2.authors == ["Marta Coll", "Other Author"]
     assert spec2.author_affils == [[0], [0, 1]]
     r = build_document("# T\n\nPara.\n", "", spec)

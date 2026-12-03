@@ -25,8 +25,8 @@ ikat weave DOC.md --toml T.toml --spec S.json [--bib R.bib] [--author NAME…]
      [--affiliation INST…] [--author-affil A:N[,N…]] [--authors-max N] > doc.tex   # stdout, no TeX needed
 # build/weave without --author warn on stderr (placeholder author); stdout/exit codes unchanged.
 ikat check DOC.tex [--install] [--verbose]                # exit 1 if anything missing
-ikat templates | ikat template NAME [--show-preset]
-ikat skeletons | ikat skeleton skeleton-plain
+ikat templates [--template-dir DIR] | ikat template NAME [--show-preset] [--template-dir DIR]
+ikat skeletons [--template-dir DIR] | ikat skeleton skeleton-plain [--template-dir DIR]
 printf 'graph TD\na[x]-->b[y]\n' | ikat flowchart -   # flowcharts, sequenceDiagram, stateDiagram-v2 (header dispatch)
 echo '{...}' | ikat barchart - [--legend WORD] [--width W]   # JSON payload → tikzpicture
 echo '{...}' | ikat lineplot - [--legend WORD] [--width W]
