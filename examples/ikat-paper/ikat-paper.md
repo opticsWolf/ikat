@@ -95,7 +95,7 @@ and `[]`/`{}` nodes. Anything else is a string error naming the
 line, because a diagram that almost renders is worse than one that
 refuses.
 
-```mermaid {span=column pos=here width=0.57}
+```mermaid {span=column pos=here width=0.54}
 sequenceDiagram
 participant U as Caller
 participant P as Python

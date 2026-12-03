@@ -62,12 +62,20 @@ cannot touch axis labels; the below row clears tick labels.
 
 | grammar | covered | errors |
 |---|---|---|
-| `graph TD/LR/...` | directions TD/TB/LR/RL/BT; nodes `[]` `{}` `([])` `[[]]`; edges `-->`, `<-->` bidir, `---`, `==>` with `\|label\|` (quoted ok); `&` fan-in/out; chains, `;`, `%%`, `<br/>`; `subgraph ID [title]`…`end` (nesting errors); multi-parent takes max(parent)+1; crossing edges reroute (exhaustion errors) | other directions/shapes, styling, `{{}}`, dotted edges |
+| `graph TD/LR/...` | directions TD/TB/LR/RL/BT; nodes `[]` `{}` `{{}}` (dark bar) `([])` `[[]]`; edges `-->`, `<-->` bidir, `---`, `==>` with `\|label\|` (quoted ok); `&` fan-in/out; chains, `;`, `%%`, `<br/>`; `subgraph ID [title]`…`end` (nesting errors); multi-parent takes max(parent)+1; crossing edges reroute (exhaustion errors) | other directions/shapes, styling, dotted edges |
 | `sequenceDiagram` | `participant`/`actor` (+ `as` labels); `->>` solid, `-->>` dashed; `alt`/`else`/`opt`/`end` boxes | `loop`/`par`/`Note`/self-messages, anything else |
 | `stateDiagram-v2` | `[*]` endpoints; `A --> B [: label]`; `state "Label" as Name`; one composite level | nested composites, `direction`, notes |
 
 Layout: flowcharts layered BFS; sequences one row per message;
 states reuse the flowchart placer (layout first, boxes second).
+One box model everywhere: width from the widest label line, height
+from the real line count, group frames measured from member boxes
+and treated as obstacles — the title band follows the title, and the
+title takes a corner no edge enters (top for a frame whose edges
+leave downwards, otherwise the bottom band). Siblings are separated
+across a rank and ranks along it on their real heights plus 0.4cm of
+air, with room for an edge label only where a label actually sits;
+a dark fill (`{{}}`) carries light text on every line.
 
 ## Float attributes (per element)
 

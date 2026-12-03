@@ -52,12 +52,15 @@ enum Draw {
     },
     /// `else` divider across the columns it opened on.
     Divider { last: usize, y: f64 },
-    /// `alt`/`opt` rectangle plus its inside label; `last_row_y` is
-    /// the y of the box's last message row, which the rectangle's
-    /// bottom edge and the label are measured from.
+    /// `alt`/`opt` rectangle plus its inside label; `top_row` is the
+    /// message row where the box opens (its top edge is one
+    /// participant-box height above that row, so a two-line
+    /// participant cannot be cut by the box), `last_row_y` the y of
+    /// the box's last message row, which the bottom edge and the
+    /// label are measured from.
     Rect {
         last: usize,
-        top: f64,
+        top_row: usize,
         last_row_y: f64,
         label: String,
     },
@@ -211,7 +214,7 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
                 }
                 draws.push(Draw::Rect {
                     last: names.len() - 1,
-                    top: msg_y(b.top_row) + 0.5,
+                    top_row: b.top_row,
                     last_row_y: msg_y(row.saturating_sub(1)),
                     label: b.labels.join(" / "),
                 });
@@ -273,6 +276,13 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
         .iter()
         .map(|l| crate::layout::box_half_w(est_width(l)))
         .collect();
+    // Same box model as the flowcharts: the participant box height is
+    // the label's real line count, so a two-line participant is two
+    // lines tall and its lifeline starts below the box, not inside it.
+    let half_h: Vec<f64> = labels
+        .iter()
+        .map(|l| crate::layout::node_half_h(&esc_label(l)))
+        .collect();
     let rank = vec![0usize; names.len()];
     crate::layout::separate_ranks(&rank, &mut xs, &half);
 
@@ -281,9 +291,10 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
         out.push_str(&tikz_node(name, xs[i], 0.0, "box", label));
     }
     let y_end = msg_y(row.saturating_sub(1)) - 0.6;
-    for x in &xs {
+    for (i, x) in xs.iter().enumerate() {
         out.push_str(&format!(
-            "  \\draw[dashed] ({x:.1},-0.4) -- ({x:.1},{y_end:.1});\n",
+            "  \\draw[dashed] ({x:.1},{:.1}) -- ({x:.1},{y_end:.1});\n",
+            -(half_h[i] - 0.05)
         ));
     }
     for d in draws {
@@ -311,11 +322,17 @@ pub fn to_tikz(src: &str, base: usize) -> Result<String, crate::error::Error> {
             }
             Draw::Rect {
                 last,
-                top,
+                top_row,
                 last_row_y,
                 label,
             } => {
                 let (x0, x1) = (xs[0] - BOX_PAD, xs[last] + BOX_PAD);
+                // Top edge one participant-box height above its first
+                // row, plus the historical 0.05cm of air: a two-line
+                // participant (0.54 half-height) pushes the box down
+                // instead of being cut by it.
+                let tallest = half_h.iter().fold(0.0f64, |m, h| m.max(*h));
+                let top = msg_y(top_row) + tallest + 0.05;
                 let bottom = last_row_y - 0.8;
                 out.push_str(&format!(
                     "  \\draw ({x0:.1},{top:.1}) rectangle ({x1:.1},{bottom:.1});\n"
@@ -339,6 +356,24 @@ mod tests {
 
     const PIPE: &str = "sequenceDiagram\nparticipant C as Caller\nparticipant P as Python\nC->>P: weave(md)\nP-->>C: tex";
 
+    /// A participant's placed column, read off the emitted picture.
+    fn node_x(tikz: &str, id: &str) -> f64 {
+        let pat = format!("({id}) at (");
+        let line = tikz
+            .lines()
+            .find(|l| l.contains(&pat) && l.contains("node ("))
+            .unwrap_or_else(|| panic!("no node {id} in\n{tikz}"));
+        line.split(" at (")
+            .nth(1)
+            .and_then(|r| r.split(',').next())
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| panic!("no x for {id}"))
+    }
+
+    fn on_grid(v: f64) -> bool {
+        (v - crate::layout::snap_cm(v)).abs() < 1e-9
+    }
+
     #[test]
     fn error_unsupported_statement_carries_line() {
         // `loop` is body line 4 (0-based 3), base 7 → line 10.
@@ -351,10 +386,23 @@ mod tests {
 
     #[test]
     fn column_layout_math() {
+        // Declaration order left to right, one gap model: participant
+        // boxes keep the same `MIN_GAP_CM` air the flowcharts keep, so
+        // the 3.5cm pitch (3.4cm boxes, 0.1cm air) is widened by the
+        // collision pass and the row stays centred on its own centre.
         let tikz = to_tikz("sequenceDiagram\nparticipant A\nparticipant B\nparticipant C\nA->>C: hi", 1).unwrap();
-        assert!(tikz.contains("\\node (A) at (0.0,0.0)"), "col 0, got:\n{tikz}");
-        assert!(tikz.contains("\\node (B) at (3.5,0.0)"), "col 1, got:\n{tikz}");
-        assert!(tikz.contains("\\node (C) at (7.0,0.0)"), "col 2, got:\n{tikz}");
+        let x = |id: &str| node_x(&tikz, id);
+        let half = crate::layout::box_half_w(est_width("A"));
+        let (a, b, c) = (x("A"), x("B"), x("C"));
+        assert!(a < b && b < c, "declaration order: {a} {b} {c}");
+        assert!(b - half - (a + half) >= crate::layout::MIN_GAP_CM - 1e-9, "gap A|B");
+        assert!(c - half - (b + half) >= crate::layout::MIN_GAP_CM - 1e-9, "gap B|C");
+        // The pass re-centres on the rank's own centre (the old extent
+        // ran 0.0..7.0), so the widened row stays where the flow was.
+        assert!(((a + c) / 2.0 - 3.5).abs() < 0.051, "row centre kept: {a} {c}");
+        for v in [a, b, c] {
+            assert!(on_grid(v), "on the printed grid: {v}");
+        }
     }
 
     #[test]
@@ -384,8 +432,13 @@ mod tests {
 
     #[test]
     fn declaration_order_not_use_order() {
+        // `B->>A` must not make B column 0: declaration wins, and the
+        // columns keep the shared gap model, so A is the leftmost box.
         let tikz = to_tikz("sequenceDiagram\nparticipant A\nparticipant B\nB->>A: first use is B", 1).unwrap();
-        assert!(tikz.contains("\\node (A) at (0.0,0.0)"), "declaration wins, got:\n{tikz}");
+        let (a, b) = (node_x(&tikz, "A"), node_x(&tikz, "B"));
+        assert!(a < b, "declaration wins: {a} {b}\n{tikz}");
+        let half = crate::layout::box_half_w(est_width("A"));
+        assert!(b - a - 2.0 * half >= crate::layout::MIN_GAP_CM - 1e-9, "gap: {a} {b}");
     }
 
     #[test]

@@ -77,12 +77,29 @@ pub fn tikz_node(id: &str, x: f64, y: f64, style: &str, label: &str) -> String {
     )
 }
 
-/// Cluster/composite box: rect + inside-top label (the box-label
-/// rule: half-row headroom above the top member, label tucked just
+/// Cluster/composite box: rect + inside-edge label (the box-label
+/// rule: the band is reserved above the top member, label tucked just
 /// inside — outside-above struck edge labels in review).
-pub fn cluster_rect(text: &str, r: (f64, f64, f64, f64), at: (f64, f64)) -> String {
+///
+/// `anchor` is where the label hugs its edge (`north west` for the
+/// historical inside-top-left spot, `south east` etc. for a title that
+/// had to move to a corner no edge enters); `knockout` adds the white
+/// backing used when every corner is crossed, so the text stays legible
+/// instead of being struck through.
+pub fn cluster_rect(
+    text: &str,
+    r: (f64, f64, f64, f64),
+    at: (f64, f64),
+    anchor: &str,
+    knockout: bool,
+) -> String {
+    let extra = if knockout {
+        ",fill=white,inner sep=0pt"
+    } else {
+        ""
+    };
     format!(
-        "  \\draw ({:.1},{:.1}) rectangle ({:.1},{:.1});\n  \\node[anchor=north west,font=\\footnotesize\\itshape] at ({:.1},{:.1}) {{{}}};\n",
+        "  \\draw ({:.1},{:.1}) rectangle ({:.1},{:.1});\n  \\node[anchor={anchor},font=\\footnotesize\\itshape{extra}] at ({:.1},{:.1}) {{{}}};\n",
         r.0, r.1, r.2, r.3, at.0, at.1, esc_label(text)
     )
 }
@@ -98,8 +115,16 @@ pub fn edge_label_node(lbl: &str) -> String {
 /// The shared `tikzpicture` head: arrow tip, base node style, and
 /// the box/diamond/stadium/subroutine vocabulary. One literal, all
 /// grammars — a style drift would break golden parity loudly.
+///
+/// `hex` is the dark-fill node (mermaid's `{{...}}`, the stratum's
+/// Doctrine-I boundary bar). Its `text=white` is the whole point: the
+/// label colour is a property of the *node*, so every line a `\\`
+/// break draws inherits the light colour — a second line can never
+/// come out as mid-grey on black. Contrast is 21:1, not an accident
+/// of the fill.
 pub const PICTURE_HEAD: &str =
-    "\\begin{tikzpicture}[>=Stealth,\n  every node/.style={align=center,font=\\small},\n  box/.style={draw,rounded corners=2pt,fill=gray!8},\n  dia/.style={draw,diamond,aspect=2,fill=blue!8},\n  stad/.style={draw,rounded corners=10pt,fill=gray!8},\n  sub/.style={draw,double,fill=gray!8}]\n";
+    "\\begin{tikzpicture}[>=Stealth,\n  every node/.style={align=center,font=\\small},\n  box/.style={draw,rounded corners=2pt,fill=gray!8},\n  dia/.style={draw,diamond,aspect=2,fill=blue!8},\n  stad/.style={draw,rounded corners=10pt,fill=gray!8},\n  sub/.style={draw,double,fill=gray!8},\n  hex/.style={draw,rounded corners=2pt,fill=black,text=white}]\n";
+
 
 /// Knockout label pinned at an absolute point (rerouted edges, and
 /// labels the collision pass moved: a point carries the label

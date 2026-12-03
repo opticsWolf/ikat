@@ -172,13 +172,16 @@ fn scan_num(b: &[u8], i: usize) -> Option<(f64, usize)> {
 }
 
 /// Placed node labels from TikZ source: `(center-x, center-y,
-/// longest label line in chars)`. Parses ONLY `\node (ID) at (x,y)`
-/// lines (emitted by `emit::tikz_node`) — edge labels (`\node[midway`)
-/// and composite box labels (`\node[anchor=`) are full-width-safe by
-/// construction and must not constrain the shrink floor.
-/// Label length counts `\X` escapes as one char and splits `\\`
-/// line breaks (approximation, ±20% — a floor, not a fit).
-pub(crate) fn node_labels(tikz: &str) -> Vec<(f64, f64, usize)> {
+/// longest label line in chars, box half-height)`. Parses ONLY
+/// `\node (ID) at (x,y)` lines (emitted by `emit::tikz_node`) — edge
+/// labels (`\node[midway`) and composite box labels (`\node[anchor=`)
+/// are full-width-safe by construction and must not constrain the
+/// shrink floor. Label length counts `\X` escapes as one char and
+/// splits `\\` line breaks (approximation, ±20% — a floor, not a
+/// fit); the half-height is the same `layout::node_half_h` the
+/// emitters placed the node with, so a two-line node is measured two
+/// lines tall.
+pub(crate) fn node_labels(tikz: &str) -> Vec<(f64, f64, usize, f64)> {
     let mut nodes = Vec::new();
     for line in tikz.lines() {
         let t = line.trim_start();
@@ -223,7 +226,12 @@ pub(crate) fn node_labels(tikz: &str) -> Vec<(f64, f64, usize)> {
             Some(s) => s,
             None => continue,
         };
-        nodes.push((x, y, label_len(&label)));
+        nodes.push((
+            x,
+            y,
+            label_len(&label),
+            crate::layout::node_half_h(&label),
+        ));
     }
     nodes
 }
@@ -290,8 +298,9 @@ pub(crate) const NODE_CHAR_CM: f64 = 0.21;
 /// labels apart. Pairwise over placed nodes: two labels need
 /// `(lenA+lenB)/2` chars side by side, so `w >= need/dx`. Only
 /// same-rank pairs (`|dy| < 1.0`, rows are 1.1cm+ apart) count;
-/// vertical stacks never collide.
-pub(crate) fn crowd_floor(nodes: &[(f64, f64, usize)]) -> f64 {
+/// vertical stacks never collide. Takes `node_labels` tuples (the
+/// half-height of the fourth field is not part of the width floor).
+pub(crate) fn crowd_floor(nodes: &[(f64, f64, usize, f64)]) -> f64 {
     let mut f = 0.0;
     for i in 0..nodes.len() {
         for j in (i + 1)..nodes.len() {
@@ -329,26 +338,36 @@ pub(crate) fn measure_diagram(src: &str, base: usize) -> Result<(f64, f64, f64),
 /// clean diagrams measure byte-identically and a rank the collision
 /// pass widened is measured at its real size (the auto-adapt width
 /// then shrinks to fit it instead of clipping the labels).
+///
+/// Height is line-aware the same way: a multi-line node reaches
+/// further from its center than `TIKZ_MARGIN_Y`, so the placed boxes
+/// set the height too — the same `layout::node_half_h` the emitter
+/// reserved room with.
 pub(crate) fn measure_tikz(tikz: &str) -> Option<(f64, f64, f64)> {
     let (x0, y0, x1, y1) = tikz_bbox(tikz)?;
     let nodes = node_labels(tikz);
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
-    for (x, _, len) in &nodes {
+    let mut top = f64::NEG_INFINITY;
+    let mut bottom = f64::INFINITY;
+    for (x, y, len, half_h) in &nodes {
         let hw = crate::layout::box_half_w(*len as f64 * NODE_CHAR_CM);
         lo = lo.min(x - hw);
         hi = hi.max(x + hw);
+        top = top.max(y + half_h);
+        bottom = bottom.min(y - half_h);
     }
     let w = if nodes.is_empty() {
         x1 - x0 + 2.0 * TIKZ_MARGIN_X
     } else {
         (hi - lo).max(x1 - x0 + 2.0 * TIKZ_MARGIN_X)
     };
-    Some((
-        w.max(1.0),
-        (y1 - y0 + 2.0 * TIKZ_MARGIN_Y).max(1.0),
-        crowd_floor(&nodes),
-    ))
+    let h = if nodes.is_empty() {
+        y1 - y0 + 2.0 * TIKZ_MARGIN_Y
+    } else {
+        (top - bottom).max(y1 - y0 + 2.0 * TIKZ_MARGIN_Y)
+    };
+    Some((w.max(1.0), h.max(1.0), crowd_floor(&nodes)))
 }
 
 /// Natural content size of one plot preset: pgfplots defaults, plus
@@ -1034,13 +1053,15 @@ mod tests {
 
     #[test]
     fn diagram_measure_matches_known_grid() {
-        // Fork on the 4.2/2.4 layered grid: siblings share a rank
-        // (side by side), the chain drops one rank, plus margins.
-        // One rank spans x=0..4.2 (coords), two ranks y=0..-2.4.
+        // Fork on the 4.2 rank grid: siblings share a rank (side by
+        // side), the chain drops one rank. Ranks are stacked on their
+        // real box heights now, so two one-line rows are 1.3cm apart
+        // (2 * 0.45 + MIN_GAP), plus the y margins.
         let src = "graph TD\na[x]-->b[y]\na-->c[z]";
         let (w, h, _) = measure_diagram(src, 1).unwrap();
         assert!((w - (4.2 + 2.0 * TIKZ_MARGIN_X)).abs() < 0.05, "w={w}");
-        assert!((h - (2.4 + 2.0 * TIKZ_MARGIN_Y)).abs() < 0.05, "h={h}");
+        let pitch = 2.0 * crate::layout::NODE_HALF_H + crate::layout::MIN_GAP_CM;
+        assert!((h - (pitch + 2.0 * TIKZ_MARGIN_Y)).abs() < 0.05, "h={h} pitch={pitch}");
     }
 
     #[test]
@@ -1188,19 +1209,21 @@ mod tests {
         let tikz = "  \\node (A) at (0.0,0.0) [box] {Caller};\n  \\node (B) at (3.5,0.0) [box] {TeX engine};\n  \\draw[->] (0.0,0.0) -- (3.5,0.0) \\node[midway,above] {go};\n";
         let nodes = node_labels(tikz);
         assert_eq!(nodes.len(), 2, "edge label excluded, got {nodes:?}");
-        assert_eq!(nodes[0], (0.0, 0.0, 6));
-        assert_eq!(nodes[1], (3.5, 0.0, 10));
+        assert_eq!((nodes[0].0, nodes[0].1, nodes[0].2), (0.0, 0.0, 6));
+        assert_eq!((nodes[1].0, nodes[1].1, nodes[1].2), (3.5, 0.0, 10));
+        // One line: the historical half-height, unchanged.
+        assert!((nodes[0].3 - crate::layout::NODE_HALF_H).abs() < 1e-9);
     }
 
     #[test]
     fn crowd_floor_math() {
         // (9+10)/2 chars * 0.21 / 3.5 = 0.57: the showcase pair.
-        let f = crowd_floor(&[(0.0, 0.0, 9), (3.5, 0.0, 10)]);
+        let f = crowd_floor(&[(0.0, 0.0, 9, 0.45), (3.5, 0.0, 10, 0.45)]);
         assert!((f - 0.57).abs() < 0.015, "f={f}");
         // Vertical stacks never collide.
-        assert_eq!(crowd_floor(&[(0.0, 0.0, 20), (0.0, -2.4, 20)]), 0.0);
+        assert_eq!(crowd_floor(&[(0.0, 0.0, 20, 0.45), (0.0, -2.4, 20, 0.45)]), 0.0);
         // Far ranks excluded.
-        assert_eq!(crowd_floor(&[(0.0, 0.0, 30), (8.4, 0.0, 30)]), 0.0);
+        assert_eq!(crowd_floor(&[(0.0, 0.0, 30, 0.45), (8.4, 0.0, 30, 0.45)]), 0.0);
     }
 
     #[test]
