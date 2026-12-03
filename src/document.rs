@@ -70,6 +70,19 @@ impl HostError {
             }
         )
     }
+
+    /// Which Python exception class this failure is (stage R6):
+    /// the mapping lives in `error::ErrorKind`, not at each call site.
+    pub fn kind(&self) -> crate::error::ErrorKind {
+        use crate::error::ErrorKind;
+        match self {
+            Self::Io { not_found: true, .. } => ErrorKind::NotFound,
+            Self::Io { .. } => ErrorKind::Io,
+            Self::Value(_) => ErrorKind::Data,
+            Self::Compile(_) => ErrorKind::Compile,
+            Self::Skill(_) => ErrorKind::Skill,
+        }
+    }
 }
 
 impl From<crate::compile::CompileError> for HostError {
@@ -620,5 +633,26 @@ mod tests {
         std::fs::write(&path, b"a\r\nb\rc\n").unwrap();
         assert_eq!(read_text(&path).unwrap(), "a\nb\nc\n");
         let _ = std::fs::remove_file(&path);
+    }
+
+    // ── the Python error classes (stage R6) ─────────────────────
+
+    #[test]
+    fn host_errors_keep_their_python_classes() {
+        use crate::error::ErrorKind;
+        let missing = HostError::io(
+            &io::Error::new(io::ErrorKind::NotFound, "gone"),
+            Path::new("x.md"),
+        );
+        assert_eq!(missing.kind(), ErrorKind::NotFound);
+        assert_eq!(missing.kind().name(), "FileNotFoundError");
+        let denied = HostError::io(
+            &io::Error::new(io::ErrorKind::PermissionDenied, "nope"),
+            Path::new("x.md"),
+        );
+        assert_eq!(denied.kind(), ErrorKind::Io);
+        assert_eq!(HostError::value("bad").kind(), ErrorKind::Data);
+        assert_eq!(HostError::Compile("% log tail".into()).kind(), ErrorKind::Compile);
+        assert_eq!(HostError::Skill("unknown skill 'x'".into()).kind(), ErrorKind::Skill);
     }
 }

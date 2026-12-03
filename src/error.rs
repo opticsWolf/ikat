@@ -1,7 +1,12 @@
-//! Line-numbered build errors (Phase F / M4.1). Every fail-fast
-//! site returns `Result<_, Error>` instead of `Result<_, String>`;
-//! the message format is upgraded but the Python exception type is
-//! unchanged (`ValueError` carrying the Display rendering).
+//! Line-numbered build errors (Phase F / M4.1) and the Python error
+//! classes they become (stage R6). Every fail-fast site returns
+//! `Result<_, Error>` instead of `Result<_, String>`; the message
+//! format is upgraded and the exception *classes* are decided once,
+//! by [`ErrorKind`] — a data error is still `ValueError` carrying the
+//! Display rendering, a failed TeX run is `CompileError` (a
+//! `RuntimeError`) and an unknown skill name is `SkillNotFound` (a
+//! `KeyError`), both created here with `create_exception!` and merely
+//! re-exported by `python/ikat/`.
 //!
 //! `line` is 1-based in the relevant source (manuscript for
 //! scanner errors, head file for template errors, snippet for
@@ -76,6 +81,70 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+// ────────────────────────────────────────────────────────────────
+// the Python error classes (stage R6)
+// ────────────────────────────────────────────────────────────────
+
+/// The five exception classes the Python surface raises, decided here.
+///
+/// Before R6 two of them lived in Python (`class CompileError(RuntimeError)`
+/// in `python/ikat/compile.py`, `SkillNotFound(KeyError)` in
+/// `python/ikat/skills/__init__.py`) and re-wrapped a Rust marker. Now
+/// the class is a property of the Rust failure: `to_pyerr` is the only
+/// place a `PyErr` is built, so a call site picks a kind and cannot
+/// pick a different class by accident, and the Python modules only
+/// re-export the objects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// Bad input or a violated rule: `ValueError`.
+    Data,
+    /// A failed TeX run: `CompileError`, a `RuntimeError`.
+    Compile,
+    /// An unknown skill name: `SkillNotFound`, a `KeyError`.
+    Skill,
+    /// A missing file: `FileNotFoundError`.
+    NotFound,
+    /// Any other host I/O failure: `OSError`.
+    Io,
+}
+
+impl ErrorKind {
+    /// The Python class this kind becomes, for the docs and for the
+    /// tests that pin the mapping.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Data => "ValueError",
+            Self::Compile => "CompileError",
+            Self::Skill => "SkillNotFound",
+            Self::NotFound => "FileNotFoundError",
+            Self::Io => "OSError",
+        }
+    }
+}
+
+// The class objects themselves: same bases the Python classes had
+// (`RuntimeError`, `KeyError`), so `except`/`pytest.raises` clauses in
+// user code and `tests/` keep catching them unchanged.
+#[cfg(feature = "python")]
+pyo3::create_exception!(_core, CompileError, pyo3::exceptions::PyRuntimeError);
+#[cfg(feature = "python")]
+pyo3::create_exception!(_core, SkillNotFound, pyo3::exceptions::PyKeyError);
+
+#[cfg(feature = "python")]
+impl ErrorKind {
+    /// The `PyErr` this kind becomes, message included.
+    pub fn to_pyerr(self, message: impl Into<String>) -> pyo3::PyErr {
+        let message = message.into();
+        match self {
+            Self::Data => pyo3::exceptions::PyValueError::new_err(message),
+            Self::Compile => CompileError::new_err(message),
+            Self::Skill => SkillNotFound::new_err(message),
+            Self::NotFound => pyo3::exceptions::PyFileNotFoundError::new_err(message),
+            Self::Io => pyo3::exceptions::PyOSError::new_err(message),
+        }
+    }
+}
 
 /// 1-based character column of the byte index inside `line`
 /// (caret arithmetic is in chars — echoes may hold multibyte
@@ -250,6 +319,18 @@ mod tests {
         // else is a path-prefixed message.
         assert_eq!(with_file("p.md", None, "plain message"), "p.md: plain message");
         assert_eq!(with_file("p.md", None, "\n --> line 2\nx"), "p.md: \n --> line 2\nx");
+    }
+
+    // ── the error kinds (stage R6) ──────────────────────────────
+
+    #[test]
+    fn every_kind_names_its_python_class() {
+        use ErrorKind::*;
+        assert_eq!(Data.name(), "ValueError");
+        assert_eq!(Compile.name(), "CompileError");
+        assert_eq!(Skill.name(), "SkillNotFound");
+        assert_eq!(NotFound.name(), "FileNotFoundError");
+        assert_eq!(Io.name(), "OSError");
     }
 }
 

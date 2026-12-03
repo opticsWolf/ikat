@@ -88,6 +88,14 @@ impl ToolError {
             Self::Message(text) | Self::NotFound(text) => text,
         }
     }
+
+    /// Which Python exception class this failure is (stage R6).
+    pub fn kind(&self) -> crate::error::ErrorKind {
+        match self {
+            Self::Message(_) => crate::error::ErrorKind::Data,
+            Self::NotFound(_) => crate::error::ErrorKind::NotFound,
+        }
+    }
 }
 
 impl std::fmt::Display for ToolError {

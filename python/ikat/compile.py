@@ -5,35 +5,22 @@ the same locally so what-you-see is what-they-build: `pdflatex`,
 `bibtex` (only when a `.bib` is staged next to the main file),
 `pdflatex`, `pdflatex`.
 
-Since stage R3 the ladder itself is Rust (`src/compile.rs`): engine
-dispatch, `PATH`/`PATHEXT` executable resolution, the 600/120/900 s
-timeouts and the one PDF-exists check. This module keeps the exception
-class callers catch — `CompileError` stays a Python `RuntimeError`
-until R6 — and re-raises it from the core's distinguishable failure.
+The ladder is Rust (`src/compile.rs`): engine dispatch,
+`PATH`/`PATHEXT` executable resolution, the 600/120/900 s timeouts and
+the one PDF-exists check. `CompileError` — a `RuntimeError`, created by
+pyo3 in `src/error.rs` since stage R6 — is the class the core raises,
+so this module only re-exports it (no re-wrap, no second class).
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from ._core import CompileFailed
+from ._core import CompileError
 from ._core import compile_pdf as _compile_pdf
-from ._core import tex_for_tectonic as _tex_for_tectonic
+from ._core import tex_for_tectonic
 
-
-class CompileError(RuntimeError):
-    pass
-
-
-def tex_for_tectonic(tex_source: str) -> str:
-    """Adapt woven `.tex` for the Tectonic/XeTeX engine: drop
-    `\\usepackage[utf8]{inputenc}` (XeTeX is UTF-8 native and
-    errors on it); everything else passes through.
-
-    The rule lives next to the line it removes (`src/doc.rs`), so the
-    removal is Rust's, not a post-pass over Rust output.
-    """
-    return _tex_for_tectonic(tex_source)
+__all__ = ["CompileError", "compile_pdf", "tex_for_tectonic"]
 
 
 def compile_pdf(workdir: str | Path, main_tex: str, ensure_packages: bool = False,
@@ -48,7 +35,4 @@ def compile_pdf(workdir: str | Path, main_tex: str, ensure_packages: bool = Fals
     (prototype: needs an ikat built with the `tectonic` cargo
     feature; inputenc line dropped automatically, no `.bib` run).
     """
-    try:
-        return Path(_compile_pdf(str(workdir), main_tex, ensure_packages, engine))
-    except CompileFailed as e:
-        raise CompileError(str(e)) from None
+    return Path(_compile_pdf(str(workdir), main_tex, ensure_packages, engine))
