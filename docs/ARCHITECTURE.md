@@ -12,10 +12,11 @@ Regenerate them: `cargo test` (Rust) and
 mini.md + ikat.toml
       │  fences, tables, citations
       ▼
-┌───────────── python/ikat/pipeline.py ──────────────┐
+┌────────────── Rust src/pipeline.rs ────────────────┐
 │ Element(kind, body, caption, label, span?)         │
 │ resolve_span(): toml default ← fence attr ← call   │
 │ figure_env(): figure vs figure* + width            │
+│ (python/ikat/pipeline.py delegates to it)          │
 └──────┬──────────────────────────────┬──────────────┘
        │ mermaid fence                │ data (plots)
        ▼                              ▼
@@ -469,18 +470,32 @@ applied to a showcase copy, the engine reproduces the hand layout
 
 ### 4.1 `pipeline.py` — fences, spans, floats
 
-`extract_fences` splits the manuscript; `weave_fragment` maps
-each fence to an `Element`. Span resolution is a three-level
-cascade — toml kind default, fence attribute, explicit call-site
-argument — with `picture` falling back to `diagram`. Position
-resolution (`resolve_pos`) mirrors it against `[floats]`.
-`figure_env` chooses `figure` vs `figure*` plus width, and
-refuses the illegal combination (wide + `here`/`force`) as a
-build error with the fix attached. Attr parsing (`_attr`,
-`_width_attr`, `_span_attr`) is strict: unknown keys and doubled
-tokens fail here, never in a TeX log. A Rust mirror of the
-span/pos logic exists for the document path; the two are pinned
-to each other by shared test vectors.
+`pipeline.py` is a delegation surface (stage R1 of
+`docs/PORT-TO-RUST.md`): `extract_fences`, `weave_fragment`,
+`Element`, `figure_env`, `resolve_span`, `resolve_pos` and
+`config_spans` are `_core` names, and the module keeps only the
+docstrings and the public spellings. The logic lives in
+`src/pipeline.rs`: `extract_fences` splits the manuscript;
+`weave_fragment` maps each fence to an `Element` (`_core.Element`,
+so the attribute names `span`/`pos`/`width`/`captionpos` stay
+public). Span resolution is a three-level cascade — toml kind
+default, fence attribute, explicit call-site argument — with
+`picture` falling back to `diagram`. Position resolution
+(`resolve_pos`) mirrors it against `[floats]`. `figure_env` chooses
+`figure` vs `figure*` plus width, and refuses the illegal
+combination (wide + `here`/`force`) as a build error with the fix
+attached.
+
+There is one attribute parser (`pipeline::parse_attrs`): the
+fragment path (fence info lines) and the document path (`convert`,
+`%% table`, plot attrs) share its rules, its width rule and its
+message table, and differ only in two pinned policies —
+substring key lookup (so `pos=` also matches inside `captionpos=`)
+plus unknown-key tolerance on the fragment path, exact `k=v` tokens
+with the caret/echo/line context on the document path. Both
+behaviours are frozen in `tests/fixtures/port/`, so the two modes
+cannot be merged without changing output; the rules behind them no
+longer exist twice.
 
 ### 4.2 `document.py` — BuildSpec assembly
 
@@ -518,10 +533,13 @@ CLI, MCP, and headsproof alike.
 - `texenv.py`: `check` (report) / `ensure` (install + re-probe)
   around the Rust scan; failure carries the manual texmf-install
   recipe and the MiKTeX Portable fallback.
-- `standalone.py`: `fence_to_tikz` (`mermaid`|`chart`), `wrap_standalone`
-  (minimal `[tikz,border=5pt]{standalone}` + detected libraries),
-  `compile_standalone` (writes `fig.tex`, drives `compile_pdf`).
-  MCP gets the source only (`standalone_figure`), never the binary.
+- `standalone.py`: `fence_to_tikz` (`mermaid`|`chart`) and
+  `wrap_standalone` (minimal `[tikz,border=5pt]{standalone}` plus
+  the `tex_requirements` set `doc.rs` already computes) are
+  delegations into `src/standalone.rs`; `compile_standalone`
+  (writes `fig.tex`, drives `compile_pdf`) is still host I/O here
+  until stage R3. MCP gets the source only (`standalone_figure`),
+  never the binary.
 - `cli.py`: fifteen subcommands (`build weave layout check templates
   template skeletons skeleton flowchart barchart lineplot
   standalone skills version help`), each a thin call into the API. Plot commands take a
@@ -621,12 +639,13 @@ Errors are `src/error.rs::Error { msg, line, col, echo }`
 - `echo` is the offending source text — raw lines (indent
   kept) so carets align under it.
 - The PyO3 boundary carries the Display string unchanged
-  (exception type still `ValueError`); Python — the only layer
-  that sees paths — upgrades to `file:line: message` in
-  `document.with_file` (template/skeleton lines resolve against
-  the head file, everything else against the md; line-less
-  errors become `path: message`). The CLI prints the rendering
-  verbatim; MCP returns it as the error text.
+  (exception type still `ValueError`); the host is the only layer
+  that sees paths, and `src/error.rs::with_file` (reached through
+  `document.with_file`) upgrades the error to `file:line: message`
+  (template/skeleton lines resolve against the head file,
+  everything else against the md; line-less errors become
+  `path: message`). The CLI prints the rendering verbatim; MCP
+  returns it as the error text.
 
 ## 8. Testing and CI
 

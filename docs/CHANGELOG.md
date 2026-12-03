@@ -7,6 +7,61 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
+## Unreleased — R1: pure text layer
+
+Stage R1 of the Rust port (`docs/PORT-TO-RUST.md`): the pure text
+layer moves out of Python. No output changes — the R0 fixtures in
+`tests/fixtures/port/` are byte-identical, `examples/ikat-paper`
+weaves the same body and document `.tex`, and every Python name
+survives as a delegation.
+
+- **Pipeline into Rust** (`src/pipeline.rs`, new): `extract_fences`,
+  the fence attribute rules, `resolve_span`, `resolve_pos`,
+  `figure_env`, `config_spans` and `weave_fragment`. `Element` is
+  `_core.Element` (`#[pyclass]`, same attribute names, so
+  `el.captionpos` / `el.width` still work); `python/ikat/pipeline.py`
+  keeps the names and the docstrings only.
+- **One attribute parser** (`pipeline::parse_attrs`): the fragment
+  path (`weave_fragment`) and the document path (`convert`,
+  `%% table`, plot attrs) now share one scanner, one value
+  vocabulary (`config::POS_NAMES`/`CAPTIONPOS_NAMES`), one width
+  rule and one message table. They differ only in the two policies
+  the oracle pins: substring key lookup with unknown-key tolerance
+  on the fragment path (so `{captionpos=top}` also sets `pos`, and
+  `{width=0.5\linewidth}` stays an error), exact `k=v` tokens with
+  line/echo/caret context on the document path. `doc.rs` keeps
+  `parse_attrs(attr, what, line)` as the presentation wrapper, so
+  `ElemAttrs` now lives in one module.
+- **Auto-layout rewriting into Rust** (`src/autolayout.rs`):
+  `report` and `apply` (`_core.layout_report` / `_core.apply_layout`)
+  replace the Markdown splicing in `python/ikat/layout.py` —
+  `%% table` directives attach or insert, `captionpos` survives a
+  rewrite, plot suggestions stay report-only. `suggest` still returns
+  the same JSON.
+- **Standalone into Rust** (`src/standalone.rs`, new):
+  `fence_to_tikz` (mermaid/chart dispatch and its error prefixes) and
+  `wrap_standalone`, which now builds its preamble from
+  `doc::tex_requirements` instead of a hardcoded package list — the
+  `tikz` class option still loads TikZ, so only the library line is
+  kept and the wrapper stays byte-identical. `compile_standalone`
+  (mkdir + write + engine) stays Python until R3.
+- **`with_file` into Rust** (`src/error.rs`): `error_with_file`
+  renders `file:line: message` (+ echo) from the Rust Display string,
+  including head-file attribution for template/skeleton errors and
+  the line-less `path: message` form; `document.with_file` keeps the
+  call/catch and delegates the rendering.
+- **Deleted duplication** (`docs/PORT-TO-RUST.md` §3 rows 1-5, 10,
+  11): the Python copies of fence attribute parsing, span and pos
+  resolution, the float wrapper, fence extraction, error rendering
+  and the standalone package set are gone. `docs/ARCHITECTURE.md`
+  §4.1 no longer claims a "Rust mirror of the span/pos logic pinned
+  by shared vectors" — there is one implementation.
+- **Tests**: 48 new `cargo test` cases (272 → 320, at least one per
+  ported rule: the pinned quirks, the width rule split, the span/pos
+  grids, `figure_env` branches, the weaver, the apply/report
+  rewriting, the standalone wrapper and `with_file`). Not a release:
+  no version bump, no output or error-text change.
+
 ## v0.14.0 — R0: port oracle and optional pyo3
 
 Stage R0 of the Rust port (`docs/PORT-TO-RUST.md`) — foundation only,
