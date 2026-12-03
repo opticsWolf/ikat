@@ -28,6 +28,7 @@ mod pipeline;
 mod plot;
 mod layout;
 mod preset;
+mod registry;
 mod sequence;
 mod standalone;
 mod skills;
@@ -156,18 +157,7 @@ fn lineplot_to_tikz(
         Some(f) => plot::PlotWidth::from_frac(f).map_err(verr)?,
         None => plot::PlotWidth::FILL,
     };
-    if names.len() != yss.len() || names.len() != errs.len() {
-        return Err(verr(crate::error::Error::data(
-            "lineplot: names/yss/errs length mismatch",
-            format!("names={} yss={} errs={}", names.len(), yss.len(), errs.len()),
-        )));
-    }
-    let series: Vec<(&str, Vec<f64>, Vec<f64>)> = names
-        .iter()
-        .zip(yss.into_iter())
-        .zip(errs.into_iter())
-        .map(|((n, y), e)| (n.as_str(), y, e))
-        .collect();
+    let series = plot::lineplot_series(&names, yss, errs).map_err(verr)?;
     plot::lineplot(title, xlabel, ylabel, &xs, &series, legend, width).map_err(verr)
 }
 
@@ -644,6 +634,33 @@ fn skill_description(name: &str) -> PyResult<String> {
     skills::skill_description(name).map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
+/// Every agent tool: name, description, argument specs and JSON Schemas,
+/// as JSON. `ikat.registry` and `ikat.mcp_server` render from this.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn registry_json() -> String {
+    registry::registry_json()
+}
+
+/// The function-calling definitions, byte-identical to the Python
+/// registry's `json.dumps(llm_tool_definitions(), indent=1)`.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn llm_tool_definitions() -> String {
+    registry::llm_tool_definitions_json()
+}
+
+/// Validate `args_json` for one tool and dispatch it in Rust; returns
+/// the result JSON. `ikat.registry.execute_tool` is `json.loads` of it.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn call_tool(name: &str, args_json: &str) -> PyResult<String> {
+    registry::call_tool(name, args_json).map_err(|error| match error {
+        registry::ToolError::NotFound(text) => pyo3::exceptions::PyFileNotFoundError::new_err(text),
+        registry::ToolError::Message(text) => pyo3::exceptions::PyValueError::new_err(text),
+    })
+}
+
 /// ikat core (Rust): mermaid→TikZ, data→pgfplots, document config.
 #[cfg(feature = "python")]
 #[pymodule]
@@ -711,6 +728,10 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(texenv_probe, m)?)?;
     m.add_function(wrap_pyfunction!(texenv_check, m)?)?;
     m.add_function(wrap_pyfunction!(texenv_ensure, m)?)?;
+    // Stage R5: the agent-tool registry — specs, schemas, dispatch.
+    m.add_function(wrap_pyfunction!(registry_json, m)?)?;
+    m.add_function(wrap_pyfunction!(llm_tool_definitions, m)?)?;
+    m.add_function(wrap_pyfunction!(call_tool, m)?)?;
     #[cfg(all(feature = "tectonic", target_os = "linux"))]
     m.add_function(wrap_pyfunction!(compile_tectonic_pdf, m)?)?;
     Ok(())
