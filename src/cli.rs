@@ -31,6 +31,9 @@ use clap::{ArgAction, CommandFactory, Parser, Subcommand};
 use crate::document::{self, HostError};
 use crate::error;
 use crate::model::{BuildResult, BuildSpec};
+// Stage P2 of `docs/PLAN-RENDER.md`: the `render` / `overview` verbs.
+#[cfg(feature = "render")]
+use crate::render;
 
 // ────────────────────────────────────────────────────────────────
 // host seam: output, stdin, the destinations Python still owns
@@ -131,6 +134,15 @@ enum Cmd {
     Lineplot(ChartArgs),
     #[command(about = "one mermaid/chart fence -> figure PDF")]
     Standalone(StandaloneArgs),
+    // Stage P2 of `docs/PLAN-RENDER.md`: the pdfium-backed exports. A
+    // wheel that does not ship the `render` feature has neither verb,
+    // so its clap tree (and the R0 `cli_help.txt` fixture) stays put.
+    #[cfg(feature = "render")]
+    #[command(about = "PDF pages -> one image file per page")]
+    Render(RenderArgs),
+    #[cfg(feature = "render")]
+    #[command(about = "PDF pages -> overview sheets (N-up)")]
+    Overview(OverviewArgs),
     #[command(about = "list shipped skeleton documents")]
     Skeletons(TemplateDirArgs),
     #[command(about = "print a shipped skeleton document")]
@@ -214,6 +226,120 @@ struct StandaloneArgs {
     out: Option<String>,
     #[arg(long, value_name = "ENGINE", default_value = "pdflatex", help = ENGINE_HELP)]
     engine: String,
+}
+
+/// `ikat render PDF`: one image file per selected page
+/// (`docs/PLAN-RENDER.md` §2). `--dpi` and `--width` are a clap conflict, so
+/// the pair never reaches the renderer.
+#[cfg(feature = "render")]
+#[derive(clap::Args, Debug)]
+struct RenderArgs {
+    #[arg(help = "PDF file to export pages from")]
+    pdf: String,
+    #[arg(
+        long,
+        value_name = "SPEC",
+        help = "pages to export: N, N-M, N-, -M or all (default: all)"
+    )]
+    pages: Option<String>,
+    #[arg(
+        long,
+        value_name = "FMT",
+        default_value = "png",
+        help = "png (default), webp (lossless) or jpg (lossy, --quality)"
+    )]
+    format: String,
+    #[arg(
+        long,
+        value_name = "N",
+        conflicts_with = "width",
+        help = "raster resolution in dots per inch (default: 150)"
+    )]
+    dpi: Option<u32>,
+    #[arg(
+        long,
+        value_name = "PX",
+        help = "fixed pixel width instead of --dpi (height keeps the aspect)"
+    )]
+    width: Option<u32>,
+    #[arg(long, value_name = "N", default_value_t = 90, help = "jpg quality, 1-100")]
+    quality: u8,
+    #[arg(
+        short,
+        long,
+        value_name = "DIR",
+        help = "output directory (default: <pdf dir>/<stem>-pages/)"
+    )]
+    out: Option<String>,
+    #[arg(long, value_name = "PATH", help = "pdfium library file or its directory")]
+    pdfium: Option<String>,
+}
+
+/// `ikat overview PDF`: the selected pages tiled onto overview sheets
+/// (`docs/PLAN-RENDER.md` §2).
+#[cfg(feature = "render")]
+#[derive(clap::Args, Debug)]
+struct OverviewArgs {
+    #[arg(help = "PDF file to place pages from")]
+    pdf: String,
+    #[arg(
+        long,
+        value_name = "SPEC",
+        help = "pages to place, in this order: N, N-M, N-, -M or all (default: all)"
+    )]
+    pages: Option<String>,
+    #[arg(
+        long,
+        value_name = "N",
+        help = "pages per overview sheet (default: every selected page)"
+    )]
+    per_sheet: Option<u16>,
+    #[arg(
+        long,
+        value_name = "C",
+        help = "columns per sheet (default: ceil(sqrt(pages per sheet)))"
+    )]
+    cols: Option<u16>,
+    #[arg(
+        long,
+        value_name = "FMT",
+        default_value = "png",
+        help = "png (default), webp, jpg, or pdf for a vector N-up sheet"
+    )]
+    format: String,
+    #[arg(
+        long,
+        value_name = "PX",
+        default_value_t = 400,
+        help = "width of one page tile, in pixels"
+    )]
+    tile_width: u32,
+    #[arg(
+        long,
+        value_name = "PX",
+        default_value_t = 16,
+        help = "gap between tiles and around the border, in pixels (pt for pdf)"
+    )]
+    gap: u32,
+    #[arg(
+        long,
+        value_name = "COLOR",
+        default_value = "white",
+        help = "white (default), transparent (png/webp) or #rrggbb"
+    )]
+    background: String,
+    #[arg(long, value_name = "N", default_value_t = 90, help = "jpg quality, 1-100")]
+    quality: u8,
+    #[arg(
+        short,
+        long,
+        value_name = "FILE",
+        help = "output file (default: <pdf dir>/<stem>-overview.<ext>; several sheets \
+                get -01, -02, …)"
+    )]
+    out: Option<String>,
+    #[arg(long, value_name = "PATH", help = "pdfium library file or its directory")]
+    pdfium: Option<String>,
 }
 
 #[derive(clap::Args, Debug)]
@@ -445,6 +571,10 @@ fn dispatch(command: Cmd, io: &mut dyn CliIo) -> i32 {
         Cmd::Barchart(args) => cmd_chart(args, ChartKind::Bar, io),
         Cmd::Lineplot(args) => cmd_chart(args, ChartKind::Line, io),
         Cmd::Standalone(args) => cmd_standalone(args, io),
+        #[cfg(feature = "render")]
+        Cmd::Render(args) => cmd_render(args, io),
+        #[cfg(feature = "render")]
+        Cmd::Overview(args) => cmd_overview(args, io),
         Cmd::Skeletons(args) => cmd_skeletons(args, io),
         Cmd::Skeleton(args) => cmd_skeleton(args, io),
         Cmd::Skills(args) => cmd_skills(args.command, io),
@@ -1329,6 +1459,125 @@ fn cmd_standalone(args: StandaloneArgs, io: &mut dyn CliIo) -> i32 {
 }
 
 // ────────────────────────────────────────────────────────────────
+// render / overview (stage P2 of docs/PLAN-RENDER.md)
+// ────────────────────────────────────────────────────────────────
+
+/// `render::RenderError`'s exit code: 1, with the `ValueError` half printed
+/// bare (the other verbs' `fail_host` rule) and the `FileNotFoundError` /
+/// `PdfiumNotFound` halves under the command's own name.
+#[cfg(feature = "render")]
+fn fail_render(io: &mut dyn CliIo, cmd: &str, error: render::RenderError) -> i32 {
+    match error.kind() {
+        error::ErrorKind::Data => fail_bare(io, error),
+        _ => fail(io, cmd, error),
+    }
+}
+
+/// `ikat render PDF`: one image file per selected page, one written path per
+/// line on stdout.
+#[cfg(feature = "render")]
+fn cmd_render(args: RenderArgs, io: &mut dyn CliIo) -> i32 {
+    let format = match render::Format::parse(&args.format) {
+        Ok(format) => format,
+        Err(message) => return fail_bare(io, message),
+    };
+    let pdf = Path::new(&args.pdf);
+    let pages = match page_selection(args.pages.as_deref(), pdf, args.pdfium.as_deref()) {
+        Ok(pages) => pages,
+        Err(error) => return fail_render(io, "render", error),
+    };
+    let opts = render::RenderOpts {
+        pages,
+        format,
+        // `--dpi`'s documented default is 150; `--width` replaces it (clap
+        // has already rejected the pair, so only one can be set here).
+        dpi: args.dpi.or(if args.width.is_some() {
+            None
+        } else {
+            Some(DEFAULT_DPI)
+        }),
+        width: args.width,
+        quality: args.quality,
+        out_dir: args.out.map(PathBuf::from),
+        pdfium: args.pdfium.map(PathBuf::from),
+    };
+    match render::render_pages(pdf, &opts) {
+        Ok(written) => print_paths(io, &written),
+        Err(error) => fail_render(io, "render", error),
+    }
+}
+
+/// `ikat overview PDF`: the selected pages tiled onto overview sheets, one
+/// written path per line on stdout.
+#[cfg(feature = "render")]
+fn cmd_overview(args: OverviewArgs, io: &mut dyn CliIo) -> i32 {
+    let format = match render::Format::parse(&args.format) {
+        Ok(format) => format,
+        Err(message) => return fail_bare(io, message),
+    };
+    let background = match render::Background::parse(&args.background) {
+        Ok(background) => background,
+        Err(message) => return fail_bare(io, message),
+    };
+    let pdf = Path::new(&args.pdf);
+    let pages = match page_selection(args.pages.as_deref(), pdf, args.pdfium.as_deref()) {
+        Ok(pages) => pages,
+        Err(error) => return fail_render(io, "overview", error),
+    };
+    let opts = render::OverviewOpts {
+        pages,
+        per_sheet: args.per_sheet,
+        cols: args.cols,
+        format,
+        tile_width: args.tile_width,
+        gap: args.gap,
+        background,
+        quality: args.quality,
+        out: args.out.map(PathBuf::from),
+        pdfium: args.pdfium.map(PathBuf::from),
+    };
+    match render::render_overview(pdf, &opts) {
+        Ok(written) => print_paths(io, &written),
+        Err(error) => fail_render(io, "overview", error),
+    }
+}
+
+/// `--dpi`'s default, for both hosts (`docs/PLAN-RENDER.md` §2).
+#[cfg(feature = "render")]
+const DEFAULT_DPI: u32 = 150;
+
+/// One written path per line, the way both verbs report.
+#[cfg(feature = "render")]
+fn print_paths(io: &mut dyn CliIo, written: &[PathBuf]) -> i32 {
+    for path in written {
+        io.out(&document::path_str(path));
+        io.out("\n");
+    }
+    0
+}
+
+/// `--pages SPEC` resolved against the PDF's own page count. `None` and `all`
+/// stay `None`, so the renderer picks every page (and reports a missing PDF
+/// itself, before any spec could complain).
+#[cfg(feature = "render")]
+fn page_selection(
+    spec: Option<&str>,
+    pdf: &Path,
+    pdfium: Option<&str>,
+) -> Result<Option<Vec<u16>>, render::RenderError> {
+    let Some(spec) = spec else {
+        return Ok(None);
+    };
+    if spec.trim().eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
+    let page_count = render::document_page_count(pdf, pdfium.map(Path::new), &[])?;
+    render::parse_page_spec(spec, page_count)
+        .map(Some)
+        .map_err(render::RenderError::Data)
+}
+
+// ────────────────────────────────────────────────────────────────
 // skills
 // ────────────────────────────────────────────────────────────────
 
@@ -1767,12 +2016,12 @@ mod tests {
             "barchart",
             "lineplot",
             "standalone",
-            "skeletons",
-            "skeleton",
-            "skills",
-            "version",
-            "help",
         ];
+        // Stage P2 of `docs/PLAN-RENDER.md`: the pdfium verbs exist exactly
+        // where the `render` feature does.
+        #[cfg(feature = "render")]
+        expected.extend(["render", "overview"]);
+        expected.extend(["skeletons", "skeleton", "skills", "version", "help"]);
         // Stage R6: the Rust MCP server is a verb only in an `mcp` build
         // (the wheel's tree, i.e. the R0 `cli_help.txt` fixture, has no
         // `mcp`).
@@ -2097,5 +2346,253 @@ mod tests {
         let code = run_with(["standalone", "-"].iter().map(|a| a.to_string()), &mut io);
         assert_eq!(code, 1);
         assert_eq!(io.err, "ikat standalone: no mermaid/chart fence found\n");
+    }
+
+    // ── render / overview (stage P2 of docs/PLAN-RENDER.md) ────
+
+    /// A directory under `%TEMP%` that removes itself: the tests P2 adds may
+    /// not leave a tree behind.
+    #[cfg(feature = "render")]
+    struct TestDir(PathBuf);
+
+    #[cfg(feature = "render")]
+    impl TestDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("ikat-cli-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("sandbox");
+            Self(dir)
+        }
+    }
+
+    #[cfg(feature = "render")]
+    impl std::ops::Deref for TestDir {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    #[cfg(feature = "render")]
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The committed three-page fixture, as the CLI would be given it.
+    #[cfg(feature = "render")]
+    fn render_fixture() -> String {
+        format!(
+            "{}/tests/fixtures/render/three-pages.pdf",
+            env!("CARGO_MANIFEST_DIR")
+        )
+    }
+
+    /// The parsed command, without running it.
+    #[cfg(feature = "render")]
+    fn parse(args: &[&str]) -> Cmd {
+        let argv: Vec<String> = std::iter::once("ikat".to_string())
+            .chain(args.iter().map(|arg| arg.to_string()))
+            .collect();
+        Cli::try_parse_from(argv)
+            .expect("the command line parses")
+            .command
+            .expect("a command")
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn render_defaults_are_the_plans_default_column() {
+        let Cmd::Render(args) = parse(&["render", "paper.pdf"]) else {
+            panic!("`render` parsed as the wrong verb");
+        };
+        assert_eq!(args.pdf, "paper.pdf");
+        assert_eq!(args.pages, None, "every page by default");
+        assert_eq!(args.format, "png");
+        assert_eq!(args.width, None);
+        assert_eq!(args.quality, 90);
+        assert_eq!(args.out, None, "<pdf dir>/<stem>-pages/ by default");
+        assert_eq!(args.pdfium, None);
+        // `--dpi` has no clap default: the dispatch applies the documented
+        // 150, the library's own default.
+        assert_eq!(args.dpi, None);
+        assert_eq!(DEFAULT_DPI, render::RenderOpts::default().dpi.unwrap());
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn overview_defaults_are_the_plans_default_column() {
+        let Cmd::Overview(args) = parse(&["overview", "paper.pdf"]) else {
+            panic!("`overview` parsed as the wrong verb");
+        };
+        assert_eq!(args.pages, None);
+        assert_eq!(args.per_sheet, None, "all selected pages on one sheet");
+        assert_eq!(args.cols, None);
+        assert_eq!(args.format, "png");
+        assert_eq!(args.tile_width, 400);
+        assert_eq!(args.gap, 16);
+        assert_eq!(args.background, "white");
+        assert_eq!(args.quality, 90);
+        assert_eq!(args.out, None);
+        assert_eq!(args.pdfium, None);
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn render_options_reach_the_librarys_own_vocabulary() {
+        let Cmd::Render(args) = parse(&[
+            "render",
+            "paper.pdf",
+            "--pages",
+            "1,3-5",
+            "--format",
+            "webp",
+            "--width",
+            "600",
+            "--quality",
+            "80",
+            "-o",
+            "out",
+            "--pdfium",
+            "/opt/pdfium",
+        ]) else {
+            panic!("`render` parsed as the wrong verb");
+        };
+        assert_eq!(args.pages.as_deref(), Some("1,3-5"));
+        assert_eq!(
+            render::Format::parse(&args.format).unwrap(),
+            render::Format::Webp
+        );
+        assert_eq!(args.width, Some(600));
+        assert_eq!(args.quality, 80);
+        assert_eq!(args.out.as_deref(), Some("out"));
+        assert_eq!(args.pdfium.as_deref(), Some("/opt/pdfium"));
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn dpi_and_width_conflict_on_the_command_line() {
+        let argv: Vec<String> = ["ikat", "render", "paper.pdf", "--dpi", "200", "--width", "600"]
+            .iter()
+            .map(|arg| arg.to_string())
+            .collect();
+        let failure = Cli::try_parse_from(argv).expect_err("the pair must be rejected");
+        assert_eq!(failure.kind(), clap::error::ErrorKind::ArgumentConflict);
+        // The same pair through the entry point: argparse's exit code for a
+        // malformed command line.
+        let (code, io) = run_args(&["render", "paper.pdf", "--dpi", "200", "--width", "600"]);
+        assert_eq!(code, 2);
+        assert!(io.err.contains("--width"), "{}", io.err);
+        assert!(io.out.is_empty());
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn a_bad_page_spec_exits_one_with_the_plans_texts() {
+        let fixture = render_fixture();
+        for (spec, expected) in [
+            ("x", "bad page spec 'x'"),
+            ("5-3", "bad page range '5-3'"),
+            ("12", "page 12 out of range: the PDF has 3 pages"),
+            ("", "empty page selection"),
+        ] {
+            let (code, io) = run_args(&["render", &fixture, "--pages", spec]);
+            assert_eq!(code, 1, "{spec}: {}", io.err);
+            assert_eq!(io.err, format!("{expected}\n"), "{spec}");
+            assert!(io.out.is_empty(), "{spec}");
+        }
+        // `overview` takes the same spec and the same wording.
+        let (code, io) = run_args(&["overview", &fixture, "--pages", "9"]);
+        assert_eq!(code, 1);
+        assert_eq!(io.err, "page 9 out of range: the PDF has 3 pages\n");
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn a_bad_format_or_background_exits_one() {
+        let fixture = render_fixture();
+        let (code, io) = run_args(&["render", &fixture, "--format", "gif"]);
+        assert_eq!(code, 1);
+        assert_eq!(io.err, "bad format 'gif': use png, webp, jpg or pdf\n");
+        let (code, io) = run_args(&["overview", &fixture, "--background", "#12345"]);
+        assert_eq!(code, 1);
+        assert_eq!(
+            io.err,
+            "bad background '#12345': use white, transparent or #rrggbb\n"
+        );
+        // `--format pdf` is the overview's only: `render` says so and stops.
+        let (code, io) = run_args(&["render", &fixture, "--format", "pdf"]);
+        assert_eq!(code, 1);
+        assert_eq!(io.err, "--format pdf is only available for overview\n");
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn render_prints_one_written_path_per_line() {
+        let dir = TestDir::new("render");
+        let fixture = render_fixture();
+        let out = dir.join("pages");
+        let (code, io) = run_args(&[
+            "render",
+            &fixture,
+            "--pages",
+            "1,3",
+            "-o",
+            out.to_str().unwrap(),
+        ]);
+        assert_eq!(code, 0, "{}", io.err);
+        assert!(io.err.is_empty(), "{}", io.err);
+        let lines: Vec<&str> = io.out.lines().collect();
+        assert_eq!(lines.len(), 2, "{}", io.out);
+        assert!(lines[0].ends_with("three-pages-p1.png"), "{}", io.out);
+        assert!(lines[1].ends_with("three-pages-p3.png"), "{}", io.out);
+        for line in lines {
+            assert!(Path::new(line).is_file(), "{line} was not written");
+        }
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn overview_per_sheet_writes_one_path_per_sheet() {
+        let dir = TestDir::new("overview");
+        let fixture = render_fixture();
+        let out = dir.join("sheet.png");
+        let (code, io) = run_args(&[
+            "overview",
+            &fixture,
+            "--per-sheet",
+            "2",
+            "-o",
+            out.to_str().unwrap(),
+        ]);
+        assert_eq!(code, 0, "{}", io.err);
+        let names: Vec<String> = io
+            .out
+            .lines()
+            .map(|line| {
+                Path::new(line)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, vec!["sheet-01.png", "sheet-02.png"]);
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn a_missing_pdf_exits_one_for_both_verbs() {
+        for verb in ["render", "overview"] {
+            let (code, io) = run_args(&[verb, "no-such-file.pdf"]);
+            assert_eq!(code, 1, "{verb}");
+            assert_eq!(
+                io.err,
+                format!("ikat {verb}: no-such-file.pdf: no such file\n")
+            );
+            assert!(io.out.is_empty());
+        }
     }
 }

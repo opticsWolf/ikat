@@ -39,3 +39,34 @@ def test_restored_names_are_the_module_objects():
     assert ikat.parse_config is _core.parse_config
     assert ikat.read_template is document.read_template
     assert ikat.read_skeleton is document.read_skeleton
+
+
+# Stage P2 of docs/PLAN-RENDER.md: the render surface joined the namespace.
+POST_P2_ALL = [
+    "PdfiumNotFound",
+    "parse_page_spec",
+    "render_overview",
+    "render_pages",
+]
+
+
+def test_render_names_are_exported():
+    missing = [n for n in POST_P2_ALL if n not in ikat.__all__]
+    assert not missing, f"missing from ikat.__all__: {missing}"
+    absent = [n for n in POST_P2_ALL if not hasattr(ikat, n)]
+    assert not absent, f"not importable from ikat: {absent}"
+
+
+def test_render_names_are_the_render_module_objects():
+    from ikat import _core, render
+
+    assert ikat.render_pages is render.render_pages
+    assert ikat.render_overview is render.render_overview
+    assert ikat.parse_page_spec is render.parse_page_spec
+    assert ikat.parse_page_spec is _core.parse_page_spec
+    # Same class object under both spellings, and a RuntimeError like
+    # `CompileError` (not one of it: a missing library is fetchable).
+    assert ikat.PdfiumNotFound is render.PdfiumNotFound
+    assert ikat.PdfiumNotFound is _core.PdfiumNotFound
+    assert issubclass(ikat.PdfiumNotFound, RuntimeError)
+    assert not issubclass(ikat.PdfiumNotFound, _core.CompileError)

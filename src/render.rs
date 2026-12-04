@@ -1,7 +1,7 @@
-//! PDF page export and overview sheets (stage P1 of `docs/PLAN-RENDER.md`).
+//! PDF page export and overview sheets (`docs/PLAN-RENDER.md`).
 //!
-//! The library half of the two new verbs — no CLI, no Python module yet
-//! (that is stage P2):
+//! The library half of the two verbs, called by three surfaces that only
+//! marshal arguments and paths:
 //!
 //! * [`render_pages`] — each selected page to one image file,
 //!   `<stem>-p<NN>.<ext>`, `NN` zero-padded to the digit count of the PDF's
@@ -9,6 +9,8 @@
 //! * [`render_overview`] — the selected pages tiled onto sheets, either as
 //!   raster images (png/webp/jpg) or as a vector N-up PDF; `per_sheet` splits
 //!   the selection into sheets of that many pages.
+//! * the callers: `src/cli.rs` (`ikat render`, `ikat overview`) and
+//!   `src/lib.rs` (the `_core` functions `python/ikat/render.py` wraps).
 //!
 //! Everything pdfium touches lives behind the `render` cargo feature
 //! (`pdfium-render` with dynamic loading, plus the `image` encoders). The pure
@@ -24,8 +26,9 @@
 //! `FPDF_InitLibrary` runs once), so the first call's library path decides the
 //! library for the rest of the run and later calls reuse it.
 
-// Stage P1 ships the library only: `ikat`'s clap subcommands and the PyO3
-// functions are P2, so nothing outside these tests calls most of this yet.
+// Parts of this module have no caller in every feature combination (a build
+// with `render` but no `cli`/`python` still compiles the pure half for its
+// tests), so the dead-code lint stays off here.
 #![allow(dead_code)]
 
 use std::fmt;
@@ -587,8 +590,12 @@ static PDFIUM_LOCK: Mutex<()> = Mutex::new(());
 static PDFIUM_ERROR: OnceLock<RenderError> = OnceLock::new();
 
 /// The process-wide pdfium handle, bound on first use.
+///
+/// `extra_dirs` joins the lookup between `IKAT_PDFIUM` and the running
+/// executable's directory (§4 step 4); the process binds once, so only the
+/// first call's directories can decide which library the rest of the run uses.
 #[cfg(feature = "render")]
-fn pdfium(explicit: Option<&Path>) -> Result<&'static Pdfium, RenderError> {
+fn pdfium(explicit: Option<&Path>, extra_dirs: &[&Path]) -> Result<&'static Pdfium, RenderError> {
     if let Some(instance) = PDFIUM.get() {
         return Ok(instance);
     }
@@ -607,15 +614,15 @@ fn pdfium(explicit: Option<&Path>) -> Result<&'static Pdfium, RenderError> {
         return Err(error.clone());
     }
 
-    match bind_pdfium(explicit) {
+    match bind_pdfium(explicit, extra_dirs) {
         Ok(instance) => Ok(PDFIUM.get_or_init(|| instance)),
         Err(error) => Err(PDFIUM_ERROR.get_or_init(|| error).clone()),
     }
 }
 
 #[cfg(feature = "render")]
-fn bind_pdfium(explicit: Option<&Path>) -> Result<Pdfium, RenderError> {
-    let inputs = LookupInputs::from_environment(explicit, &[]);
+fn bind_pdfium(explicit: Option<&Path>, extra_dirs: &[&Path]) -> Result<Pdfium, RenderError> {
+    let inputs = LookupInputs::from_environment(explicit, extra_dirs);
     let (found, searched) = find_library(&inputs);
 
     let bindings = match &found {
@@ -643,14 +650,29 @@ fn bind_pdfium(explicit: Option<&Path>) -> Result<Pdfium, RenderError> {
 /// `width` with the height keeping the page's aspect ratio.
 #[cfg(feature = "render")]
 pub fn render_pages(pdf: &Path, opts: &RenderOpts) -> Result<Vec<PathBuf>, RenderError> {
+    render_pages_with(pdf, opts, &[])
+}
+
+/// [`render_pages`] with directories the pdfium lookup checks before the
+/// source checkout's `vendor/pdfium/<platform>/`: the Python layer passes the
+/// installed `ikat` package directory, which is where a wheel keeps the
+/// library it bundles (§4 step 4). Only the first call's directories count —
+/// the binding is process-wide.
+#[cfg(feature = "render")]
+pub fn render_pages_with(
+    pdf: &Path,
+    opts: &RenderOpts,
+    extra_dirs: &[&Path],
+) -> Result<Vec<PathBuf>, RenderError> {
     if opts.format == Format::Pdf {
         return Err(RenderError::Data(
             "--format pdf is only available for overview".to_string(),
         ));
     }
     check_quality(opts.quality, opts.format)?;
+    resolution(opts)?;
 
-    let pdfium = pdfium(opts.pdfium.as_deref())?;
+    let pdfium = pdfium(opts.pdfium.as_deref(), extra_dirs)?;
     let document = load(pdfium, pdf)?;
     let page_count = page_count_of(&document);
     let pages = select_pages(&document, opts.pages.as_deref())?;
@@ -694,6 +716,17 @@ pub fn render_pages(pdf: &Path, opts: &RenderOpts) -> Result<Vec<PathBuf>, Rende
 /// is not shrunk.
 #[cfg(feature = "render")]
 pub fn render_overview(pdf: &Path, opts: &OverviewOpts) -> Result<Vec<PathBuf>, RenderError> {
+    render_overview_with(pdf, opts, &[])
+}
+
+/// [`render_overview`] with extra pdfium search directories, like
+/// [`render_pages_with`].
+#[cfg(feature = "render")]
+pub fn render_overview_with(
+    pdf: &Path,
+    opts: &OverviewOpts,
+    extra_dirs: &[&Path],
+) -> Result<Vec<PathBuf>, RenderError> {
     check_quality(opts.quality, opts.format)?;
     if opts.background == Background::Transparent && !opts.format.is_raster() {
         return Err(RenderError::Data(
@@ -714,7 +747,7 @@ pub fn render_overview(pdf: &Path, opts: &OverviewOpts) -> Result<Vec<PathBuf>, 
         ));
     }
 
-    let pdfium = pdfium(opts.pdfium.as_deref())?;
+    let pdfium = pdfium(opts.pdfium.as_deref(), extra_dirs)?;
     let document = load(pdfium, pdf)?;
     let pages = select_pages(&document, opts.pages.as_deref())?;
 
@@ -724,7 +757,7 @@ pub fn render_overview(pdf: &Path, opts: &OverviewOpts) -> Result<Vec<PathBuf>, 
     let rows = (per_sheet as u16).div_ceil(cols.max(1));
 
     match opts.format {
-        Format::Pdf => overview_pdf(pdf, &document, &sheets, cols, rows, opts),
+        Format::Pdf => overview_pdf(pdf, &document, &sheets, cols, rows, opts, extra_dirs),
         format => overview_raster(pdf, &document, &sheets, cols, rows, format, opts),
     }
 }
@@ -734,6 +767,23 @@ pub fn render_overview(pdf: &Path, opts: &OverviewOpts) -> Result<Vec<PathBuf>, 
 fn default_cols(per_sheet: u16) -> u16 {
     let cols = (per_sheet as f64).sqrt().ceil() as u16;
     cols.max(1)
+}
+
+/// The PDF's page count, as pdfium sees it: what a `--pages` spec with an open
+/// end (`8-`, `-3`, `all`) needs before anything is rendered, since
+/// [`parse_page_spec`] takes a count rather than a document.
+///
+/// Same failures as [`render_pages`]: a missing PDF is `Missing`, a missing
+/// library is `PdfiumNotFound`.
+#[cfg(feature = "render")]
+pub fn document_page_count(
+    pdf: &Path,
+    pdfium_path: Option<&Path>,
+    extra_dirs: &[&Path],
+) -> Result<u16, RenderError> {
+    let pdfium = pdfium(pdfium_path, extra_dirs)?;
+    let document = load(pdfium, pdf)?;
+    Ok(page_count_of(&document))
 }
 
 // ── shared plumbing ─────────────────────────────────────────────
@@ -793,28 +843,48 @@ fn check_quality(quality: u8, format: Format) -> Result<(), RenderError> {
     Ok(())
 }
 
-/// Pixel size of a page: `--dpi` (points → pixels at that resolution) or a
-/// fixed `--width` with the height keeping the aspect ratio.
+/// How a page becomes pixels: `--dpi`, or a fixed `--width`.
 #[cfg(feature = "render")]
-fn page_pixels(page: &PdfPage<'_>, opts: &RenderOpts) -> Result<(u32, u32), RenderError> {
-    let width_pt = page.width().value;
-    let height_pt = page.height().value;
+enum Scale {
+    Dpi(u32),
+    Width(u32),
+}
+
+/// `--dpi` and `--width` are mutually exclusive and exactly one ends up set.
+///
+/// All four failure texts live here so the CLI's exit 1 and the Python
+/// `ValueError` say the same thing, and so a contradictory pair fails before
+/// pdfium is loaded or a directory is created.
+#[cfg(feature = "render")]
+fn resolution(opts: &RenderOpts) -> Result<Scale, RenderError> {
     match (opts.dpi, opts.width) {
         (Some(_), Some(_)) => Err(RenderError::Data(
             "--dpi and --width are mutually exclusive".to_string(),
         )),
         (Some(0), None) => Err(RenderError::Data("--dpi must be at least 1".to_string())),
-        (Some(dpi), None) => {
+        (Some(dpi), None) => Ok(Scale::Dpi(dpi)),
+        (None, Some(0)) => Err(RenderError::Data("--width must be at least 1".to_string())),
+        (None, Some(width)) => Ok(Scale::Width(width)),
+        (None, None) => Err(RenderError::Data(
+            "one of --dpi or --width is required".to_string(),
+        )),
+    }
+}
+
+/// Pixel size of a page: points → pixels at `dpi`, or `width` with the height
+/// keeping the aspect ratio.
+#[cfg(feature = "render")]
+fn page_pixels(page: &PdfPage<'_>, opts: &RenderOpts) -> Result<(u32, u32), RenderError> {
+    let width_pt = page.width().value;
+    let height_pt = page.height().value;
+    match resolution(opts)? {
+        Scale::Dpi(dpi) => {
             let scale = dpi as f32 / 72.0;
             Ok((round_px(width_pt * scale), round_px(height_pt * scale)))
         }
-        (None, Some(0)) => Err(RenderError::Data("--width must be at least 1".to_string())),
-        (None, Some(width)) => Ok((
+        Scale::Width(width) => Ok((
             width,
             round_px(width as f32 * height_pt / width_pt.max(f32::EPSILON)),
-        )),
-        (None, None) => Err(RenderError::Data(
-            "one of --dpi or --width is required".to_string(),
         )),
     }
 }
@@ -950,7 +1020,6 @@ fn overview_raster(
     let canvas_width = gap * (cols + 1) + cell_width * cols;
     let canvas_height = gap * (rows + 1) + cell_height * rows;
 
-    let stem = stem_of(pdf);
     let base = match &opts.out {
         Some(out) => out.clone(),
         None => default_overview_out(pdf, format),
@@ -1002,8 +1071,9 @@ fn overview_pdf(
     cols: u16,
     rows: u16,
     opts: &OverviewOpts,
+    extra_dirs: &[&Path],
 ) -> Result<Vec<PathBuf>, RenderError> {
-    let pdfium = pdfium(opts.pdfium.as_deref())?;
+    let pdfium = pdfium(opts.pdfium.as_deref(), extra_dirs)?;
 
     // Cell = the largest page of the selection, in points: the vector
     // equivalent of the raster cell, with no resolution of its own.
@@ -1532,13 +1602,38 @@ mod tests {
         const PAGE_WIDTH_PT: f32 = 612.0;
         const PAGE_HEIGHT_PT: f32 = 792.0;
 
+        /// A fresh output directory per test, removed again when the guard
+        /// drops: a run must not leave `%TEMP%/ikat-render-test-*` behind
+        /// (stage P2 fixed that for the P1 tests).
+        struct TestDir(PathBuf);
+
+        impl TestDir {
+            fn new(name: &str) -> Self {
+                let dir = std::env::temp_dir()
+                    .join(format!("ikat-render-test-{name}-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).expect("output dir");
+                Self(dir)
+            }
+        }
+
+        impl std::ops::Deref for TestDir {
+            type Target = Path;
+
+            fn deref(&self) -> &Path {
+                &self.0
+            }
+        }
+
+        impl Drop for TestDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
         /// Where this test writes, fresh on every run.
-        fn out_dir(name: &str) -> PathBuf {
-            let dir = std::env::temp_dir()
-                .join(format!("ikat-render-test-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).expect("output dir");
-            dir
+        fn out_dir(name: &str) -> TestDir {
+            TestDir::new(name)
         }
 
         /// The library the lookup finds, or `None` with the reason printed:
@@ -1666,7 +1761,7 @@ mod tests {
                 dpi: None,
                 width: Some(120),
                 pdfium: Some(library),
-                out_dir: Some(dir.clone()),
+                out_dir: Some(dir.to_path_buf()),
                 ..RenderOpts::default()
             };
             let written = render_pages(&fixture(), &opts).expect("render two pages");
@@ -1838,7 +1933,7 @@ mod tests {
 
             let inputs = LookupInputs::from_environment(None, &[]);
             let (found, _) = find_library(&inputs);
-            let pdfium = pdfium(found.as_deref()).expect("pdfium");
+            let pdfium = pdfium(found.as_deref(), &[]).expect("pdfium");
             let document = pdfium
                 .load_pdf_from_file(&written[0], None)
                 .expect("the overview loads");
@@ -1909,7 +2004,7 @@ mod tests {
                 dpi: Some(150),
                 width: Some(400),
                 pages: Some(vec![1]),
-                out_dir: Some(dir.clone()),
+                out_dir: Some(dir.to_path_buf()),
                 pdfium: pdfium.clone(),
                 ..RenderOpts::default()
             };
@@ -1932,7 +2027,7 @@ mod tests {
             );
 
             let missing = RenderOpts {
-                out_dir: Some(dir.clone()),
+                out_dir: Some(dir.to_path_buf()),
                 pdfium,
                 ..RenderOpts::default()
             };
