@@ -22,6 +22,11 @@ examples/standalone/out/
 *.pdf
 !examples/*.pdf
 !site/assets/ikat-paper.pdf
+# The render tests' committed fixture (stage P1), not a build product.
+!tests/fixtures/render/*.pdf
+
+# Fetched pdfium libraries (scripts/fetch_pdfium.py, one per platform)
+vendor/
 
 # Another agent/design round scratch space (impeccable) — not part of ikat
 PRODUCT.md
