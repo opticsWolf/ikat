@@ -358,7 +358,8 @@ fn compile_tectonic(workdir: &Path, main_tex: &str) -> Result<PathBuf, CompileEr
     #[cfg(not(all(feature = "tectonic", target_os = "linux")))]
     {
         let src = workdir.join(format!("{stem}-tectonic.tex"));
-        std::fs::write(&src, tex)
+        // `src.write_text(tex)` in compile.py: platform newlines.
+        std::fs::write(&src, crate::document::platform_newlines(&tex).as_bytes())
             .map_err(|e| CompileError::new(format!("{}: {e}", src.display())))?;
         // `--keep-logs`: tectonic otherwise swallows the XeTeX log and
         // undefined citations pass silently. The stdout transcript
@@ -371,8 +372,7 @@ fn compile_tectonic(workdir: &Path, main_tex: &str) -> Result<PathBuf, CompileEr
             RUN_TIMEOUT_SECS,
         )?;
         let log = workdir.join(format!("{stem}-tectonic-stdout.log"));
-        std::fs::write(&log, out)
-            .map_err(|e| CompileError::new(format!("{}: {e}", log.display())))?;
+        write_log(&log, &out)?;
         require_pdf(workdir.join(format!("{stem}-tectonic.pdf")), main_tex)
     }
 }
@@ -387,8 +387,16 @@ fn compile_texres(workdir: &Path, main_tex: &str) -> Result<PathBuf, CompileErro
     let out = run(&exe, "texres", &[main_tex], Some(workdir), RUN_TIMEOUT_SECS)?;
     let stem = py_stem(main_tex);
     let log = workdir.join(format!("{stem}-texres-stdout.log"));
-    std::fs::write(&log, out).map_err(|e| CompileError::new(format!("{}: {e}", log.display())))?;
+    write_log(&log, &out)?;
     require_pdf(workdir.join(format!("{stem}.pdf")), main_tex)
+}
+
+/// A run transcript, written the way compile.py did: the process text
+/// with universal newlines (`text=True`), then `Path.write_text`.
+fn write_log(log: &Path, out: &str) -> Result<(), CompileError> {
+    let text = crate::document::universal_newlines(out);
+    std::fs::write(log, crate::document::platform_newlines(&text).as_bytes())
+        .map_err(|e| CompileError::new(format!("{}: {e}", log.display())))
 }
 
 // ── texenv: probe installed packages, install what is missing ────────

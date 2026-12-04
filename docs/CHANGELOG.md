@@ -46,11 +46,16 @@ release step).
   `ikat help` text and the FastMCP transport). No module could be
   deleted outright: every `ikat.<module>` path is imported by a test,
   an example or the R0 fixture generator, so each is now a re-export
-  surface. `ikat.__all__` dropped **`parse_config`**,
-  **`read_skeleton`** and **`read_template`** (zero references in
-  `tests/`, `examples/`, `docs/` and the SKILL.md packs; the first two
-  stay at `ikat._core.parse_config`/`ikat.config_spans` and
-  `ikat.document.*`).
+  surface. `ikat.__all__` keeps all 43 pre-port names
+  (`tests/test_public_api.py` pins them against v0.13.7's list); the
+  stage briefly dropped `parse_config`, `read_skeleton` and
+  `read_template`, which were restored before release.
+- **Platform newlines restored** (`src/document.rs`): the standalone
+  `fig.tex`, the tectonic `.tex` copy and the tectonic/texres stdout
+  logs went through `std::fs::write` since R3 and came out LF on
+  Windows. They now use the `Path.write_text` rule again (logs with
+  `text=True` universal newlines first), so every example `.tex` is
+  byte-identical to v0.13.7, not just to the previous stage.
 - **`ikat mcp`** (`src/cli.rs`, `#[cfg(feature = "mcp")]`): the R5
   follow-up. The native binary serves the registry over MCP on stdio
   through `mcp::serve_stdio`, no Python and no MCP SDK. The wheel is

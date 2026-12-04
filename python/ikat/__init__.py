@@ -26,6 +26,7 @@ from ._core import (
     flowchart_to_tikz,
     lineplot_to_tikz,
     package_needs,
+    parse_config,
     plots_needed,
     preset_to_tikz,
     tex_extra_packages,
@@ -35,7 +36,7 @@ from ._core import (
 )
 from .compile import compile_pdf
 from .document import BuildResult, BuildSpec, DiagramEntry, build_document
-from .document import build_from_paths, list_skeletons, list_templates, template_path, template_preset
+from .document import build_from_paths, list_skeletons, list_templates, read_skeleton, read_template, template_path, template_preset
 from .document import spec_from_dict
 from .layout import apply as apply_layout
 from .layout import report as layout_report
@@ -82,8 +83,11 @@ __all__ = [
     "suggest_layout",
     "load_preset",
     "package_needs",
+    "parse_config",
     "preset_to_tikz",
     "plots_needed",
+    "read_skeleton",
+    "read_template",
     "resolve_span",
     "spec_from_dict",
     "template_path",

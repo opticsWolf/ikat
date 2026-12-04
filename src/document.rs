@@ -195,14 +195,24 @@ pub fn as_posix(path: &Path) -> String {
 /// Python caller of this path wrote, and what makes `ikat build`'s
 /// `.tex` byte-identical to `examples/ikat-paper/build.py`'s.
 pub fn write_text(path: &Path, text: &str) -> Result<(), HostError> {
-    let translated;
-    let bytes: &[u8] = if cfg!(windows) && text.contains('\n') {
-        translated = text.replace('\n', "\r\n");
-        translated.as_bytes()
+    std::fs::write(path, platform_newlines(text).as_bytes()).map_err(|e| HostError::io(&e, path))
+}
+
+/// The bytes `Path.write_text` would write for `text`: `\n` becomes the
+/// platform separator (`\r\n` on Windows). Callers that keep their own
+/// error text write these bytes with `std::fs::write` themselves.
+pub fn platform_newlines(text: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) && text.contains('\n') {
+        std::borrow::Cow::Owned(text.replace('\n', "\r\n"))
     } else {
-        text.as_bytes()
-    };
-    std::fs::write(path, bytes).map_err(|e| HostError::io(&e, path))
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+/// What `subprocess.run(..., text=True)` hands Python: universal
+/// newlines, so `\r\n` and a lone `\r` both arrive as `\n`.
+pub fn universal_newlines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
@@ -633,6 +643,19 @@ mod tests {
         std::fs::write(&path, b"a\r\nb\rc\n").unwrap();
         assert_eq!(read_text(&path).unwrap(), "a\nb\nc\n");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn write_text_uses_platform_newlines_like_python() {
+        let dir = std::env::temp_dir().join("ikat-document-writetext");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("out.tex");
+        write_text(&path, "a\nb\n").unwrap();
+        let want: &[u8] = if cfg!(windows) { b"a\r\nb\r\n" } else { b"a\nb\n" };
+        assert_eq!(std::fs::read(&path).unwrap(), want);
+        let _ = std::fs::remove_file(&path);
+        // subprocess text=True: CRLF and lone CR both arrive as LF
+        assert_eq!(universal_newlines("x\r\ny\rz\n"), "x\ny\nz\n");
     }
 
     // ── the Python error classes (stage R6) ─────────────────────

@@ -63,7 +63,8 @@ pub fn compile_standalone(
         .map_err(|e| crate::document::HostError::io(&e, workdir))?;
     let tex = wrap_standalone(tikz_src).map_err(crate::document::HostError::Value)?;
     let path = workdir.join("fig.tex");
-    std::fs::write(&path, tex).map_err(|e| crate::document::HostError::io(&e, &path))?;
+    // `Path.write_text`, as `standalone.py` wrote it: CRLF on Windows.
+    crate::document::write_text(&path, &tex)?;
     crate::compile::compile_pdf(workdir, "fig.tex", false, engine)
         .map_err(crate::document::HostError::from)
 }

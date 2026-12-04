@@ -521,11 +521,9 @@ that survive are the ones `tests/`, `examples/`, the SKILL.md packs and
 `ikat.skills`, `ikat.standalone`, `ikat.texenv` — because a port that
 renames the surface is an API break, not a port.
 
-- `__init__.py`: the re-export list (`__all__`, 40 names). `__all__`
-  dropped `parse_config`, `read_skeleton` and `read_template` in R6 —
-  nothing in `tests/`, `examples/`, `docs/` or the skills imported them;
-  the first is `_core.parse_config`/`ikat.config_spans`, the other two
-  stay at `ikat.document.*`.
+- `__init__.py`: the re-export list (`__all__`, 43 names — every name
+  v0.13.7 exported; `tests/test_public_api.py` pins them, so the
+  package namespace can grow but not silently shrink).
 - `compile.py`, `standalone.py`, `pipeline.py`, `preset.py`,
   `texenv.py`: re-exports plus the `Path`/`str` marshalling those names
   take. No `try/except` re-wrap is left anywhere — the core raises
