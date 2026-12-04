@@ -146,18 +146,29 @@ def _fan(kids: str, grand: bool) -> str:
     return "\n".join(lines)
 
 
-@pytest.mark.xfail(strict=True, reason="N1: 4 long-label siblings: reroute exhausted")
 @pytest.mark.parametrize("grand", [False, True])
 def test_n1_four_long_siblings_route(grand):
     assert "tikzpicture" in ikat.flowchart_to_tikz(_fan("BCDE", grand))
 
 
-@pytest.mark.xfail(strict=True, reason="I-01a: long labels are never wrapped")
 def test_i01_long_labels_wrap_onto_lines():
-    tikz = ikat.flowchart_to_tikz(_fan("BCD", True))
+    # The weaver passes the width it places the diagram in (the review's
+    # `[spans] diagram = "wide"` text width); the picture wraps to it
+    # instead of overflowing.
+    tikz = ikat.flowchart_to_tikz(_fan("BCD", True), width=17.8)
     # every 30+ character label is set on more than one line
     for label in ("Spectrophotometric NADH coupling", "Radiolabel incorporation over time"):
         assert label not in tikz, f"{label!r} left on one line"
+    # and the break is TikZ's line break inside the node, at a word edge
+    assert "Spectrophotometric\\\\NADH" in tikz, tikz
+    # Without a width the picture keeps its natural size, byte for byte.
+    assert ikat.flowchart_to_tikz(_fan("BCD", True)) == ikat.flowchart_to_tikz(
+        _fan("BCD", True), width=None
+    )
+    # A width the picture already fits changes nothing either.
+    assert ikat.flowchart_to_tikz(_fan("BCD", True), width=100.0) == ikat.flowchart_to_tikz(
+        _fan("BCD", True)
+    )
 
 
 # --- L2: geometry and diagram placement ------------------------------------

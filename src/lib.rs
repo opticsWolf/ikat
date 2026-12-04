@@ -87,10 +87,16 @@ fn host_err(e: crate::document::HostError) -> pyo3::PyErr {
 /// Raises `ValueError` on empty input, unknown directions, or
 /// unparsable edges. Errors carry snippet-relative line numbers
 /// (base 1 — bare snippets have no file).
+///
+/// `width` (cm, optional) is the space the picture has to live in:
+/// when the diagram would be wider, its labels are wrapped at word
+/// boundaries onto balanced lines (one `<br/>` break per line) until
+/// it fits. Omit it (the default) for the natural size, unchanged.
 #[cfg(feature = "python")]
 #[pyfunction]
-fn flowchart_to_tikz(src: &str) -> PyResult<String> {
-    mermaid::flowchart_to_tikz(src, 1).map_err(verr)
+#[pyo3(signature = (src, width=None))]
+fn flowchart_to_tikz(src: &str, width: Option<f64>) -> PyResult<String> {
+    mermaid::flowchart_to_tikz_fit(src, 1, width).map_err(verr)
 }
 
 /// Grouped bar chart with min/max whiskers → `tikzpicture` (pgfplots).

@@ -955,7 +955,15 @@ pub fn convert(
                     let mut pos = attrs.pos.unwrap_or(cfg.floats.pos_default);
                     let mut width = attrs.width.clone();
                     let body = if mode == "inline" {
-                        flowchart_to_tikz_impl(&fence_body, line + 1, &mut notes).map_err(|e| Error {
+                        // The width the weaver is about to place the
+                        // diagram in: L1b wraps long labels to it before
+                        // the picture is measured, so the span/pos/width
+                        // decision below reads the picture it emits.
+                        let target = cfg.layout.auto_adapt.then(|| match span {
+                            Span::Wide => cfg.layout.textwidth_cm,
+                            Span::Column => cfg.layout.column_cm,
+                        });
+                        flowchart_to_tikz_impl(&fence_body, line + 1, target, &mut notes).map_err(|e| Error {
                             msg: format!("mermaid fence #{diagram_idx}: {}", e.msg),
                             ..e
                         })?

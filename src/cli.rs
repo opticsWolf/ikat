@@ -197,6 +197,14 @@ struct SkeletonArgs {
 struct SingleFileArgs {
     #[arg(help = "file or - for stdin")]
     file: String,
+    // Stage L1b: the diagram's width budget. Without it the picture
+    // keeps its natural size (the historical output, byte for byte).
+    #[arg(
+        long,
+        value_name = "W",
+        help = "wrap long node labels to fit W cm (default: natural size)"
+    )]
+    width: Option<String>,
 }
 
 #[derive(clap::Args, Debug)]
@@ -1076,11 +1084,26 @@ fn read_source(io: &mut dyn CliIo, path: &str) -> Result<String, String> {
 }
 
 fn cmd_flowchart(args: SingleFileArgs, io: &mut dyn CliIo) -> i32 {
+    // `--width` is the space the picture has to live in (cm): the
+    // labels wrap to it when the diagram would be wider.
+    let target = match args.width.as_deref() {
+        None => None,
+        Some(raw) => match raw.trim().parse::<f64>() {
+            Ok(w) if w > 0.0 => Some(w),
+            _ => {
+                return fail(
+                    io,
+                    "flowchart",
+                    format!("--width must be a positive width in cm, got {}", error::py_repr(raw)),
+                )
+            }
+        },
+    };
     let source = match read_source(io, &args.file) {
         Ok(source) => source,
         Err(message) => return fail(io, "flowchart", message),
     };
-    match crate::mermaid::flowchart_to_tikz(&source, 1) {
+    match crate::mermaid::flowchart_to_tikz_fit(&source, 1, target) {
         Ok(tikz) => {
             io.out(&tikz);
             io.out("\n");
@@ -2327,6 +2350,41 @@ mod tests {
         let code = run_with(["flowchart", "-"].iter().map(|a| a.to_string()), &mut io);
         assert_eq!(code, 0, "{}", io.err);
         assert!(io.out.contains("\\begin{tikzpicture}"), "{}", io.out);
+    }
+
+    #[test]
+    fn flowchart_width_wraps_labels_and_default_changes_nothing() {
+        // The three-route review diagram, wide enough to need wrapping.
+        fn run(width: Option<&str>) -> (i32, String, String) {
+            let mut io = Recorder::new();
+            io.stdin = "graph TD\nA[\"Enzyme activity assay routes\"] --> B[\"Spectrophotometric NADH coupling\"]\nA --> C[\"Radiolabel incorporation over time\"]\nA --> D[\"Fluorescent substrate cleavage\"]\n".to_string();
+            let mut argv = vec!["flowchart".to_string(), "-".to_string()];
+            if let Some(w) = width {
+                argv.push("--width".to_string());
+                argv.push(w.to_string());
+            }
+            let code = run_with(argv, &mut io);
+            (code, io.out, io.err)
+        }
+        let (code, natural, err) = run(None);
+        assert_eq!(code, 0, "{err}");
+        assert!(!natural.contains("\\\\"), "no wrapping by default:\n{natural}");
+        // `--width` wraps, and the labels really are TikZ line breaks.
+        let (code, wrapped, err) = run(Some("17.8"));
+        assert_eq!(code, 0, "{err}");
+        assert!(wrapped.contains("Spectrophotometric\\\\NADH"), "{wrapped}");
+        assert_ne!(wrapped, natural);
+        // A budget the picture already meets is the natural picture.
+        let (code, same, err) = run(Some("100"));
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(same, natural, "a fitting picture is untouched");
+        // A budget that is not a width is a named failure, not a panic.
+        let (code, io) = run_args(&["flowchart", "x.mmd", "--width", "0"]);
+        assert_eq!(code, 1);
+        assert_eq!(
+            io.err,
+            "ikat flowchart: --width must be a positive width in cm, got '0'\n"
+        );
     }
 
     #[test]

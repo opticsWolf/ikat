@@ -433,11 +433,21 @@ pub(crate) fn stack_rows(up: &[f64], down: &[f64], labelled: &[bool]) -> Vec<f64
 ///
 /// Returns `None` when the straight segment is already clear — the
 /// caller then emits the exact historical `\draw` line, so clean
-/// graphs are provably untouched (golden parity). Otherwise a
-/// midpoint pushed perpendicular to the segment until both halves
-/// clear all boxes (bounded: 8 pushes of 0.6cm). Exhaustion is
-/// `Err` naming the edge — never a line through a node, never a
-/// loop.
+/// graphs are provably untouched (golden parity). Otherwise a point on
+/// the segment pushed perpendicular to it until both halves clear all
+/// boxes (bounded: 8 pushes of 0.6cm; the midpoint first, then a
+/// little along the segment each way, and each of those on both
+/// sides).
+///
+/// Both sides, because a box that only grazes the line blocks the near
+/// side while the far side is free — that is exactly a wide fan-out's
+/// inner sibling, where the parent's edge to an outer child has to
+/// cross the whole row. The push along the segment exists for the same
+/// reason: with a rank of boxes on the line, the half that has to climb
+/// over them is shorter at a third than at the middle. The historical
+/// side is tried first so no diagram that routes today changes a byte.
+/// Exhaustion is `Err` naming the edge — never a line through a node,
+/// never a loop.
 pub(crate) fn route_edge(
     from: &str,
     to: &str,
@@ -455,8 +465,8 @@ pub(crate) fn route_edge(
     if !blocked.iter().any(|r| seg_hits_rect(a.0, a.1, b.0, b.1, *r)) {
         return Ok(None);
     }
-    // Perpendicular unit, side away from the first hit box's center
-    // (deterministic: no search, no tie-break needed).
+    // Perpendicular unit, and the first blocking box (the one whose
+    // side the historical router followed).
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len = (dx * dx + dy * dy).sqrt().max(1e-9);
     let (px, py) = (-dy / len, dx / len);
@@ -466,15 +476,30 @@ pub(crate) fn route_edge(
         .unwrap();
     let (cx, cy) = ((hit.0 + hit.2) / 2.0, (hit.1 + hit.3) / 2.0);
     let (mx, my) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
-    let side = if (mx + px - cx) * px + (my + py - cy) * py >= 0.0 { 1.0 } else { -1.0 };
-    for k in 1..=8 {
-        let t = 0.6 * k as f64 * side;
-        let m = (mx + px * t, my + py * t);
-        let clear = !blocked.iter().any(|r| {
-            seg_hits_rect(a.0, a.1, m.0, m.1, *r) || seg_hits_rect(m.0, m.1, b.0, b.1, *r)
-        });
-        if clear {
-            return Ok(Some(m));
+    // Which side the historical router tried first: the sign of the
+    // midpoint's offset from the hit box's centre projected onto the
+    // perpendicular (a box centred exactly on the midpoint keeps the
+    // positive side). It is kept *first* so that every diagram that
+    // routes today keeps the exact bend it always had — the offsets
+    // below only ever add candidates after it.
+    let first = if (mx + px - cx) * px + (my + py - cy) * py >= 0.0 { 1.0 } else { -1.0 };
+    // The midpoint first (the historical bend), then a little along the
+    // segment each way: when a whole rank of boxes sits on the line, the
+    // half that has to climb over them is shorter at a third than at the
+    // middle. Fixed ladder, no search, no randomness.
+    for frac in [0.5, 0.4, 0.6] {
+        let base = (a.0 + (b.0 - a.0) * frac, a.1 + (b.1 - a.1) * frac);
+        for side in [first, -first] {
+            for k in 1..=8 {
+                let t = 0.6 * k as f64 * side;
+                let m = (base.0 + px * t, base.1 + py * t);
+                let clear = !blocked.iter().any(|r| {
+                    seg_hits_rect(a.0, a.1, m.0, m.1, *r) || seg_hits_rect(m.0, m.1, b.0, b.1, *r)
+                });
+                if clear {
+                    return Ok(Some(m));
+                }
+            }
         }
     }
     Err(crate::error::Error::new(
@@ -1008,6 +1033,41 @@ mod tests {
         assert!(m.0.abs() > 0.5, "pushed aside, got {m:?}");
         assert!(!seg_hits_rect(0.0, 0.0, m.0, m.1, b[0].1));
         assert!(!seg_hits_rect(m.0, m.1, 0.0, -4.8, b[0].1));
+    }
+
+    #[test]
+    fn a_grazed_neighbour_sends_the_bend_to_the_far_side() {
+        // N-1 in geometry terms: the parent's edge to an outer child of
+        // a 4-wide fan-out passes 0.002cm over the inner sibling's box,
+        // and the side the historical rule picks (the one the hit box's
+        // centre sits on) pushes the midpoint straight into that box.
+        // The far side has room, and the picture routes.
+        let a = (0.0, 0.0);
+        let b = (-12.0, -1.3);
+        let boxes = vec![("c".to_string(), (-7.975, -1.75, -0.025, -0.85))];
+        // Premise: the straight segment really is blocked.
+        assert!(seg_hits_rect(a.0, a.1, b.0, b.1, boxes[0].1));
+        let m = route_edge("a", "b", a, b, &boxes, 1, "a-->b")
+            .expect("a plain tree routes")
+            .expect("a bend");
+        assert!(!seg_hits_rect(a.0, a.1, m.0, m.1, boxes[0].1), "first half clear: {m:?}");
+        assert!(!seg_hits_rect(m.0, m.1, b.0, b.1, boxes[0].1), "second half clear: {m:?}");
+        // The far side is above the line the box sits under.
+        assert!(m.1 > -0.65, "bent away from the box, got {m:?}");
+    }
+
+    #[test]
+    fn a_clear_segment_still_gets_no_bend() {
+        // Golden parity: the extra candidates must never invent a bend
+        // for a segment that was already clear.
+        let boxes = vec![
+            ("c".to_string(), (-7.9, -1.75, -4.0, -0.85)),
+            ("d".to_string(), (4.0, -1.75, 7.9, -0.85)),
+        ];
+        assert_eq!(
+            route_edge("a", "b", (0.0, 0.0), (-12.15, -1.3), &boxes, 1, "a-->b").unwrap(),
+            None
+        );
     }
 
     #[test]
