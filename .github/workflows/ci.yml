@@ -18,7 +18,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          # The argparse view in tests/fixtures/port/cli_help.txt is
+          # rendered by the running Python, and argparse's help layout
+          # changes between minor versions (3.12 drops the ` ...` after
+          # the subcommand list). Test on the version the fixtures are
+          # generated with.
+          python-version: "3.14"
       - uses: dtolnay/rust-toolchain@stable
       - name: Venv + build deps
         # maturin develop refuses a bare runner python: it wants a
@@ -34,6 +39,11 @@ jobs:
         run: cargo test --locked
       - name: Build module
         run: '"$VENV_BIN"/python -m maturin develop'
+      - name: Fetch pdfium
+        # The PDF tests need the library at run time; tests/conftest.py
+        # finds it in vendor/pdfium/<platform>/ and fails the session
+        # without it (an error, not a skip, by design).
+        run: '"$VENV_BIN"/python scripts/fetch_pdfium.py'
       - name: Python tests
         run: '"$VENV_BIN"/python -m pytest tests/'
 
