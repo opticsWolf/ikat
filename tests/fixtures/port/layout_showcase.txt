@@ -87,7 +87,7 @@
     "kind": "table",
     "line": 252,
     "pos": "top",
-    "reason": "table est 13.1cm wide: overflows the 8.9cm column, floats top -> wide+top; the column cannot hold it (worst token 2.88cm vs 2.97cm column share): weaver spans 2 of 2 text columns at \\small; set [tables] compact_tables = true to span 2 of 2 text columns automatically",
+    "reason": "table est 13.1cm wide: overflows the 8.9cm column, floats top -> wide+top; the column cannot hold it (worst token 2.88cm vs 2.97cm column share): weaver spans 2 of 2 text columns at \\small",
     "span": "wide",
     "width": null
   },
@@ -139,7 +139,7 @@ diagram #2 (fig-states, line 127): est 7.2x15.9cm -> column+page [keep]: tall di
 diagram #3 (fig-floats, line 150): est 8.4x10.6cm -> column+page [keep]: tall diagram: est 10.6cm content exceeds the 7.0cm in-flow budget -> dedicated page
 table #0 (table-0, line 180): est 9.5x3.5cm -> column+force [keep]: table est 9.5cm wide: [H] pins it to its paragraph -> column+force
 table #1 (table-1, line 215): est 7.9x2.9cm -> column+force [keep]: table est 7.9cm wide: [H] pins it to its paragraph -> column+force
-table #2 (table-2, line 252): est 13.1x3.5cm -> wide+top [keep]: table est 13.1cm wide: overflows the 8.9cm column, floats top -> wide+top; the column cannot hold it (worst token 2.88cm vs 2.97cm column share): weaver spans 2 of 2 text columns at \small; set [tables] compact_tables = true to span 2 of 2 text columns automatically
+table #2 (table-2, line 252): est 13.1x3.5cm -> wide+top [keep]: table est 13.1cm wide: overflows the 8.9cm column, floats top -> wide+top; the column cannot hold it (worst token 2.88cm vs 2.97cm column share): weaver spans 2 of 2 text columns at \small
 table #3 (table-3, line 261): est 10.4x4.0cm -> column+force [keep]: table est 10.4cm wide: [H] pins it to its paragraph -> column+force
 picture #8 (fig-loc, line 0): est 0.0x0.0cm -> default+default [keep]: external plot PDF: size unknown, caller-owned plot_attrs stand
 picture #9 (fig-tests, line 0): est 0.0x0.0cm -> default+default [keep]: external plot PDF: size unknown, caller-owned plot_attrs stand

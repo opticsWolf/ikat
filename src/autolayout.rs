@@ -864,23 +864,39 @@ pub fn suggest_layout(
                     let raw_worst = worst_token_cm(&data);
                     let cur_wide = span == "wide";
                     let on = cfg.tables.compact_tables;
-                    // Same geometry the weaver builds, from the same
-                    // policy, so a suggestion never names a span the
-                    // output will not take.
+                    // Same geometry the weaver builds (`Config::geometry`,
+                    // i.e. the document's own page after I-02), so a
+                    // suggestion never names a span the output will not
+                    // take.
+                    let geo = cfg.geometry();
                     let fit = TableFit {
-                        col_cm: p.column_cm,
-                        text_cm: p.textwidth_cm,
-                        textheight_cm: p.textheight_cm,
-                        columns: cfg.document.columns,
+                        col_cm: geo.column_cm,
+                        text_cm: geo.textwidth_cm,
+                        textheight_cm: geo.textheight_cm,
+                        columns: geo.columns,
                         arraystretch: cfg.tables.arraystretch,
                         landscape: cfg.tables.landscape,
                         span_steps: cfg.tables.span_steps,
                     };
                     let page = (p.textheight_cm - 1.0).max(1.0);
-                    let plan = decide_table(&fit, cur_wide, ncols, data.clone(), on, p.here_max_cm, page);
-                    // Advisory twin with the ladder forced on: names
-                    // the opt-in when the manuscript leaves it off.
-                    let adv = decide_table(&fit, cur_wide, ncols, data, true, p.here_max_cm, page);
+                    // The weaver's own decision: same knob, same
+                    // `auto_adapt`, same geometry. A `plan` here is the
+                    // TeX that comes out, so the reason can never name a
+                    // rung the build does not take (I-05).
+                    let plan = decide_table(
+                        &fit,
+                        cur_wide,
+                        ncols,
+                        data.clone(),
+                        on,
+                        p.here_max_cm,
+                        page,
+                        p.auto_adapt,
+                    );
+                    // Advisory twin with `compact_tables` forced on:
+                    // names the opt-in *only* when it would change
+                    // something.
+                    let adv = decide_table(&fit, cur_wide, ncols, data, true, p.here_max_cm, page, p.auto_adapt);
                     let stacked = worst_stacked_cm(&plan.data) < raw_worst;
                     let worst = worst_stacked_cm(&plan.data);
                     let share = plan.shape.span_cm(&fit) / ncols as f64;
@@ -935,9 +951,13 @@ pub fn suggest_layout(
                             p.here_max_cm
                         ));
                     }
-                    // Knob off but the ladder would fire: name the
-                    // opt-in (the engine measures it either way).
-                    if !on && (adv.level() != TableLevel::Fit || adv.span_cols() > 1 || adv.shape.landscape) {
+                    // Knob off and it would change something: name the
+                    // opt-in. When the build already takes that rung
+                    // without it (`auto_adapt` saw the same need), the
+                    // suggestion is silent — it used to advertise a
+                    // landscape page the build had already taken (I-05).
+                    let knob_matters = adv.shape != plan.shape || adv.chunks != plan.chunks;
+                    if !on && knob_matters {
                         let adv_kind = if adv.shape.landscape {
                             "take a landscape page".to_string()
                         } else if adv.span_cols() > 1 {
@@ -1474,6 +1494,38 @@ mod tests {
         let mut reason = String::new();
         tail_page(&pol(), &mut span, &mut pos, &mut reason, 0, 0);
         assert_eq!(pos.as_str(), "top");
+    }
+
+    #[test]
+    fn table_reason_describes_the_page_the_weaver_takes() {
+        // I-05: `auto_adapt` alone reaches the landscape rung, so the
+        // reason must name it — and must not sell `compact_tables` for
+        // a rung the build takes without the knob.
+        let head: Vec<String> = std::iter::once("L".to_string())
+            .chain((1..=12).map(|i| format!("({i})")))
+            .collect();
+        let row: Vec<String> = std::iter::once("v".to_string())
+            .chain(std::iter::repeat_n("-0.12345678".to_string(), 12))
+            .collect();
+        let md = format!(
+            "# T\n\n## 1. Intro\n\n| {} |\n|{}|\n| {} |\n\nProse after the table.\n",
+            head.join(" | "),
+            vec!["---"; 13].join("|"),
+            row.join(" | ")
+        );
+        let toml_src = "[document]\ncolumns = 1\n\n[layout]\nauto_adapt = true\n";
+        let suggs = suggest_layout(&md, toml_src, &BuildSpec::default()).unwrap();
+        let t = suggs.iter().find(|s| s.kind == "table").expect("table suggestion");
+        assert!(t.reason.contains("on a landscape page"), "{}", t.reason);
+        assert!(!t.reason.contains("landscape pages are off"), "{}", t.reason);
+        assert!(!t.reason.contains("compact_tables"), "{}", t.reason);
+        // The same table with the ladder switched off keeps its
+        // declared shape, and only then does the knob matter.
+        let off = "[document]\ncolumns = 1\n\n[layout]\nauto_adapt = false\n";
+        let suggs = suggest_layout(&md, off, &BuildSpec::default()).unwrap();
+        let t = suggs.iter().find(|s| s.kind == "table").expect("table suggestion");
+        assert!(!t.reason.contains("on a landscape page"), "{}", t.reason);
+        assert!(t.reason.contains("compact_tables = true"), "{}", t.reason);
     }
 
     #[test]
