@@ -225,7 +225,6 @@ def test_i07_table_columns_are_weighted_and_ragged(tmp_path):
 # --- integration -----------------------------------------------------------
 
 @needs_tex
-@pytest.mark.xfail(strict=True, reason="I-06: landscape/float pages strand text")
 @pytest.mark.parametrize("mode", ["one", "two"])
 def test_i06_review_sets_on_two_pages(tmp_path, mode):
     code, out = build(tmp_path, mode, pdf=True, authors=True)
