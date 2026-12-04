@@ -1073,7 +1073,8 @@ fn call_weave_document(args: &Value) -> ToolResult {
 
 fn call_flowchart(args: &Value) -> ToolResult {
     let args: FlowchartToTikzArgs = parse("flowchart_to_tikz", args)?;
-    let tikz = mermaid::flowchart_to_tikz(&args.src, 1)
+    // N-3: a pasted block may start with the U+FEFF a pipe adds.
+    let tikz = mermaid::flowchart_to_tikz(crate::unicode::strip_bom(&args.src), 1)
         .map_err(|error| ToolError::message(error.to_string()))?;
     json_text(&tikz)
 }
@@ -1153,8 +1154,13 @@ fn call_suggest_layout(args: &Value) -> ToolResult {
         args.spec_json.as_str()
     };
     let spec = spec_from_json(spec_json)?;
-    let suggestions = autolayout::suggest_layout_json(&args.md_text, &args.toml_text, &spec)
-        .map_err(|error| ToolError::message(error.to_string()))?;
+    // N-3: both text payloads may carry a leading U+FEFF.
+    let suggestions = autolayout::suggest_layout_json(
+        crate::unicode::strip_bom(&args.md_text),
+        crate::unicode::strip_bom(&args.toml_text),
+        &spec,
+    )
+    .map_err(|error| ToolError::message(error.to_string()))?;
     let report = autolayout::layout_report(&suggestions)
         .map_err(|error| ToolError::message(error.to_string()))?;
     // Assembled as text: the suggestion objects keep the auto-layout

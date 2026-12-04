@@ -96,7 +96,9 @@ fn host_err(e: crate::document::HostError) -> pyo3::PyErr {
 #[pyfunction]
 #[pyo3(signature = (src, width=None))]
 fn flowchart_to_tikz(src: &str, width: Option<f64>) -> PyResult<String> {
-    mermaid::flowchart_to_tikz_fit(src, 1, width).map_err(verr)
+    // N-3: the string API takes whatever a caller pasted, including the
+    // leading U+FEFF a PowerShell pipe adds.
+    mermaid::flowchart_to_tikz_fit(unicode::strip_bom(src), 1, width).map_err(verr)
 }
 
 /// Grouped bar chart with min/max whiskers → `tikzpicture` (pgfplots).
