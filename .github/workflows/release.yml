@@ -41,8 +41,8 @@ jobs:
             Windows-x86_64) PLATFORM=win-x64 ;;
             Linux-x86_64)   PLATFORM=linux-x64 ;;
             Linux-aarch64)  PLATFORM=linux-arm64 ;;
-            Darwin-arm64)   PLATFORM=mac-arm64 ;;
-            Darwin-x86_64)  PLATFORM=mac-x64 ;;
+            macOS-arm64)    PLATFORM=mac-arm64 ;;
+            macOS-x86_64)   PLATFORM=mac-x64 ;;
             *) echo "::error::no pinned pdfium for $RUNNER_OS $(uname -m)"; exit 1 ;;
           esac
           "$PY" scripts/fetch_pdfium.py --platform "$PLATFORM" --dest python/ikat
@@ -122,8 +122,8 @@ jobs:
             Windows-x86_64) PLATFORM=win-x64 ;;
             Linux-x86_64)   PLATFORM=linux-x64 ;;
             Linux-aarch64)  PLATFORM=linux-arm64 ;;
-            Darwin-arm64)   PLATFORM=mac-arm64 ;;
-            Darwin-x86_64)  PLATFORM=mac-x64 ;;
+            macOS-arm64)    PLATFORM=mac-arm64 ;;
+            macOS-x86_64)   PLATFORM=mac-x64 ;;
             *) echo "::error::no pinned pdfium for $RUNNER_OS $(uname -m)"; exit 1 ;;
           esac
           echo "PLATFORM=$PLATFORM" >> "$GITHUB_ENV"
