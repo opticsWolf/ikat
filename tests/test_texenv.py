@@ -148,3 +148,104 @@ def test_compile_pdf_engine_passthrough(monkeypatch, tmp_path):
     assert "doc.tex" in ran, ran
     with pytest.raises(CompileError, match="pdflatex\\|tectonic\\|texres"):
         compile_pdf(tmp_path, "doc.tex", engine="luatex")
+
+
+# ── the bibliography style is bibtex's own input ────────────────────
+
+BIB_TEX = (
+    r"\documentclass{article}" "\n"
+    r"\bibliographystyle{IEEEtran}" "\n"
+    r"\bibliography{refs}" "\n"
+    r"\begin{document}see \cite{k}\end{document}" "\n"
+)
+
+
+def test_bst_style_is_a_package_need(tmp_path, monkeypatch):
+    """A `.bst` the install lacks is reported like a missing `.sty`."""
+    from fake_tex import install_fake, on_path
+
+    bindir = tmp_path / "bin"
+    install_fake(bindir, "kpsewhich", 'print("/tex/latex/base/article.cls")')
+    on_path(monkeypatch, bindir)
+    rep = check_tex_env(BIB_TEX)
+    assert rep["missing"] == ["IEEEtran.bst"], rep
+    assert not rep["ok"]
+    # `\bibliographystyle` without `\bibliography{}` never runs bibtex.
+    assert check_tex_env(r"\bibliographystyle{IEEEtran}" "\n")["missing"] == []
+    assert "IEEEtran.bst" in dict(tex_package_needs(BIB_TEX)), tex_package_needs(BIB_TEX)
+
+
+def test_ensure_installs_the_bst_package(tmp_path, monkeypatch):
+    """`--ensure-packages` installs the style's tlmgr package."""
+    from fake_tex import install_fake, on_path
+
+    bindir = tmp_path / "bin"
+    record = tmp_path / "ran.txt"
+    found = tmp_path / "found.txt"
+    install_fake(
+        bindir, "kpsewhich",
+        'import os\n'
+        'p = ' + repr(str(found)) + '\n'
+        'print("/tex/latex/base/article.cls")\n'
+        'if os.path.exists(p):\n'
+        '    print(open(p, encoding="utf-8").read(), end="")\n')
+    install_fake(
+        bindir, "tlmgr",
+        'open(' + repr(str(found)) + ', "w", encoding="utf-8")'
+        '.write("/tex/latex/ieeetran/IEEEtran.bst\\n")\n')
+    on_path(monkeypatch, bindir)
+    monkeypatch.setenv("FAKE_RECORD", str(record))
+    rep = ensure_tex_packages(BIB_TEX)
+    assert rep["ok"], rep
+    assert rep["installed_now"] == ["IEEEtran.bst"]
+    assert "install ieeetran" in record.read_text(encoding="utf-8").splitlines()
+
+
+def test_a_missing_bst_fails_the_build_with_both_fixes(tmp_path, monkeypatch, capsys):
+    """No silent `[?]`: exit 1, naming the file, the package, both fixes."""
+    from fake_tex import install_fake, on_path
+
+    from ikat.cli import main
+
+    bindir = tmp_path / "bin"
+    # Everything probed is missing; pdflatex exists but must not run.
+    install_fake(bindir, "kpsewhich", "pass\n")
+    install_fake(bindir, "pdflatex", "raise SystemExit(9)\n")
+    on_path(monkeypatch, bindir)
+    (tmp_path / "d.md").write_text("# T\n\nBody [`k1`].\n", encoding="utf-8")
+    (tmp_path / "refs.bib").write_text("@article{k1, title = {A}}\n", encoding="utf-8")
+    out = tmp_path / "out"
+    code = main(["build", str(tmp_path / "d.md"), "--bib",
+                 str(tmp_path / "refs.bib"), "--outdir", str(out)])
+    err = capsys.readouterr().err
+    assert code == 1, err
+    assert "IEEEtran.bst" in err, err
+    assert "ieeetran" in err, err
+    assert "--ensure-packages" in err, err
+    assert "--bib-style" in err, err
+    assert not (out / "d.pdf").exists()
+
+
+def test_a_staged_bst_next_to_the_tex_is_enough(tmp_path, monkeypatch):
+    """bibtex reads the working directory first: a staged `.bst` passes."""
+    from fake_tex import install_fake, on_path
+
+    from ikat.compile import CompileError, compile_pdf
+
+    bindir = tmp_path / "bin"
+    install_fake(bindir, "kpsewhich", "pass\n")
+    # A pass that leaves the PDF and the `.aux` bibtex reads; bibtex
+    # itself is faked too, so the case needs no TeX install at all.
+    install_fake(
+        bindir, "pdflatex",
+        'open("d.pdf", "wb").write(b"%PDF-1.4\\n")\n'
+        'open("d.aux", "w", encoding="utf-8").write("\\\\bibdata{d}\\n")\n')
+    install_fake(bindir, "bibtex",
+                 'open("d.bbl", "w", encoding="utf-8").write("% bbl\\n")\n')
+    on_path(monkeypatch, bindir)
+    (tmp_path / "d.tex").write_text(BIB_TEX, encoding="utf-8")
+    (tmp_path / "d.bib").write_text("@article{k, title = {A}}\n", encoding="utf-8")
+    with pytest.raises(CompileError, match="IEEEtran.bst"):
+        compile_pdf(tmp_path, "d.tex")
+    (tmp_path / "IEEEtran.bst").write_text("% local copy\n", encoding="utf-8")
+    assert compile_pdf(tmp_path, "d.tex") == tmp_path / "d.pdf"

@@ -313,6 +313,46 @@ pub fn bib_note(workdir: &Path, main_tex: &str) -> Option<String> {
     None
 }
 
+/// Fail before the compile when bibtex's style file is not installed
+/// (N-2 follow-up).
+///
+/// `\bibliographystyle{IEEEtran}` asks bibtex for `IEEEtran.bst`, which
+/// TeX Live ships in the separate `ieeetran` package — a TinyTeX install
+/// with the class and without the style then stops bibtex with
+/// "I couldn't open style file", and the build that used to skip bibtex
+/// would now fail with that raw transcript (or, before this stage, print
+/// `[?]` and exit 0). Probing `S.bst` with kpsewhich turns it into one
+/// sentence that names the file, the package and both fixes.
+fn require_bib_style(workdir: &Path, main_tex: &str) -> Result<(), CompileError> {
+    let Ok(source) = crate::document::read_text(&workdir.join(main_tex)) else {
+        return Ok(());
+    };
+    let Some(style) = crate::texenv::bibliography_style(&source) else {
+        return Ok(());
+    };
+    if !source.contains("\\bibliography{") {
+        return Ok(());
+    }
+    let bst = format!("{style}.bst");
+    // bibtex looks in the working directory first: a `.bst` the caller
+    // staged next to the `.tex` (the showcase build does) counts.
+    if workdir.join(&bst).is_file() {
+        return Ok(());
+    }
+    let probed = probe(std::slice::from_ref(&bst));
+    if probed.first().and_then(|(_, found)| *found) != Some(false) {
+        return Ok(());
+    }
+    let package = crate::texenv::bib_style_tlmgr(&style);
+    Err(CompileError::new(format!(
+        "bibtex style {bst} is not installed (TeX Live package {}) - bibtex would stop \
+         with \"I couldn't open style file {bst}\" and leave every citation [?]. \
+         Install it with --ensure-packages (tlmgr install {package}), or name a style that ships \
+         with TeX Live: --bib-style plain|abbrv|unsrt|alpha|ieeetr",
+        crate::error::py_repr(&package)
+    )))
+}
+
 /// The one PDF-exists check: three engines, one message.
 fn require_pdf(path: PathBuf, main_tex: &str) -> Result<PathBuf, CompileError> {
     if path.exists() {
@@ -366,6 +406,9 @@ pub fn compile_pdf(
         }
     }
     let stem = py_stem(main_tex);
+    // A style bibtex cannot load is a hard stop with an actionable
+    // message, never a PDF whose every citation reads `[?]`.
+    require_bib_style(workdir, main_tex)?;
     let pass = ["-halt-on-error", "-interaction=nonstopmode", main_tex];
     run(
         &pdflatex,
@@ -478,6 +521,21 @@ pub fn needs(tex: &str) -> Vec<(String, String)> {
     let class = crate::texenv::document_class(tex);
     let mut req =
         crate::texenv::package_needs(&crate::texenv::used_packages(tex), class.as_deref());
+    // `\bibliographystyle{S}` is bibtex's own input: `S.bst` has to be
+    // installed too, and a class does not bring its style with it
+    // (IEEEtran.cls ships, IEEEtran.bst often does not). Only required
+    // when a `\bibliography{}` will actually run bibtex.
+    if tex.contains("\\bibliography{") {
+        if let Some(style) = crate::texenv::bibliography_style(tex) {
+            let pair = (
+                format!("{style}.bst"),
+                crate::texenv::bib_style_tlmgr(&style),
+            );
+            if !req.contains(&pair) {
+                req.push(pair);
+            }
+        }
+    }
     for line in crate::doc::tex_extra_packages(tex) {
         // "\usepackage{float}" -> ("float.sty", "float")
         let name = line
@@ -727,6 +785,54 @@ mod tests {
         } else {
             assert!(note.expect("a note").contains("bibtex is not on PATH"));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bibliography_style_is_part_of_the_package_needs() {
+        // `ikat check` and `--ensure-packages` have to see bibtex's own
+        // input, not only the preamble.
+        let tex = "\\documentclass{article}\n\\bibliographystyle{IEEEtran}\n\
+                   \\bibliography{refs}\n";
+        let req = needs(tex);
+        assert!(
+            req.contains(&("IEEEtran.bst".to_string(), "ieeetran".to_string())),
+            "{req:?}"
+        );
+        // No `\bibliography{}` means bibtex never runs: nothing to probe.
+        let no_bib = "\\documentclass{article}\n\\bibliographystyle{IEEEtran}\n";
+        assert!(!needs(no_bib)
+            .iter()
+            .any(|(file, _)| file.ends_with(".bst")));
+    }
+
+    #[test]
+    fn a_missing_bst_style_stops_the_compile_with_the_fix() {
+        if which("kpsewhich").is_none() {
+            return; // nothing can tell installed from missing
+        }
+        let dir = std::env::temp_dir().join(format!("ikat-bst-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("sandbox");
+        let tex = dir.join("d.tex");
+        std::fs::write(
+            &tex,
+            "\\documentclass{article}\n\\bibliographystyle{ikat-no-such-style}\n\
+             \\bibliography{refs}\n",
+        )
+        .unwrap();
+        let err = require_bib_style(&dir, "d.tex").unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("ikat-no-such-style.bst"), "{message}");
+        assert!(message.contains("ikat-no-such-style"), "{message}");
+        assert!(message.contains("--ensure-packages"), "{message}");
+        assert!(message.contains("--bib-style"), "{message}");
+        // A style staged next to the `.tex` is what bibtex reads first.
+        std::fs::write(dir.join("ikat-no-such-style.bst"), "% local\n").unwrap();
+        assert_eq!(require_bib_style(&dir, "d.tex").ok(), Some(()));
+        // No `\bibliography{}` (or no style): nothing to check.
+        std::fs::write(&tex, "\\documentclass{article}\n\\bibliography{refs}\n").unwrap();
+        assert_eq!(require_bib_style(&dir, "d.tex").ok(), Some(()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

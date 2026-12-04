@@ -392,7 +392,9 @@ cites.
 `--spec` wins over the stem. When the `.tex` cites but `bibtex`
 cannot run — no `.bib` for `\bibliography{X}`, or no `bibtex` on
 `PATH` — `build` says so on stderr (same `ikat build:` channel as
-the notes) instead of printing `[?]` and exiting 0.
+the notes) instead of printing `[?]` and exiting 0. The style's
+`.bst` is a hard requirement: a missing one stops the build with
+the file, its tlmgr package and both fixes (see "TeX needed").
 
 ## Templates
 
@@ -444,6 +446,13 @@ amssymb tabularx graphicx hyperref lmodern textcomp` + class;
 diagrams; + `pgfplots` for plots; + `cuted` (sttools bundle) for
 over-wide display math. `tex_requirements(tikz, plots)`
 reports a body's needs; `ensure_tex_packages` installs them.
+`bibtex` also needs the `.bst` of the document's `bib_style`
+(`IEEEtran.bst` ships in the separate `ieeetran` package, not with
+the class): `check`/`ikat check` report it, `--ensure-packages`
+installs its tlmgr package, and a build without it stops with one
+sentence naming the file, the package, `--ensure-packages` and
+`--bib-style plain|abbrv|unsrt|alpha|ieeetr` instead of leaving
+every citation `[?]`.
 arXiv: ship `.tex` + `.bbl` + figure PDFs, no class/style files.
 
 ## CI / release

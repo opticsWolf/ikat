@@ -137,6 +137,54 @@ pub fn document_class(tex: &str) -> Option<String> {
     None
 }
 
+/// The `\bibliographystyle{S}` name, if the document asks bibtex for a
+/// style (bibtex needs `S.bst`, which a minimal TeX install often
+/// lacks — the class alone does not bring it).
+pub fn bibliography_style(tex: &str) -> Option<String> {
+    for line in tex.lines() {
+        let mut rest = uncomment(line);
+        loop {
+            let Some(i) = rest.find("\\bibliographystyle") else {
+                break;
+            };
+            let after = &rest[i + "\\bibliographystyle".len()..];
+            match read_cmd(after) {
+                Some((arg, tail)) => {
+                    let style = arg.trim();
+                    if !style.is_empty() {
+                        return Some(style.to_string());
+                    }
+                    rest = tail;
+                }
+                None => break,
+            }
+        }
+    }
+    None
+}
+
+/// The tlmgr package that ships `S.bst`, for the styles a `.tex` can
+/// name. TeX Live's base styles need no install; the publisher styles
+/// live in their class's package. Unknown names fall back to the tlmgr
+/// convention that the package matches the style name.
+pub fn bib_style_tlmgr(style: &str) -> String {
+    match style {
+        // TeX Live's bibtex "base": plain, abbrv, unsrt, alpha, ieeetr,
+        // siam, apalike and friends ship with every distribution.
+        "plain" | "abbrv" | "unsrt" | "alpha" | "ieeetr" | "siam" | "apalike" => {
+            "latex".to_string()
+        }
+        // IEEEtran.bst ships in its own package, not with the class.
+        "IEEEtran" => "ieeetran".to_string(),
+        // The natbib family (`plainnat`, `abbrvnat`, `unsrtnat`).
+        "plainnat" | "abbrvnat" | "unsrtnat" => "natbib".to_string(),
+        // llncs ships its styles inside the class package, as does acmart.
+        "splncs04" | "splncs04nat" => "llncs".to_string(),
+        "ACM-Reference-Format" => "acmart".to_string(),
+        _ => style.to_string(),
+    }
+}
+
 /// `(file kpsewhich can probe, tlmgr package to install)` for a
 /// LaTeX package/class name. Unknown names fall back to the tlmgr
 /// convention that the package matches the main file stem.
@@ -224,6 +272,31 @@ mod tests {
     #[test]
     fn comments_are_ignored() {
         assert!(!used_packages("% \\usepackage{tikz}\n\\begin{document}").contains(&"tikz".to_string()));
+    }
+
+    #[test]
+    fn bibliography_style_is_read_and_mapped() {
+        // The `.bst` is bibtex's input: ikat probes it like a package so
+        // `check` and `--ensure-packages` cover a style this TeX install
+        // never got.
+        let tex = "\\bibliographystyle{IEEEtran}\n\\bibliography{refs}\n";
+        assert_eq!(bibliography_style(tex), Some("IEEEtran".to_string()));
+        assert_eq!(bib_style_tlmgr("IEEEtran"), "ieeetran");
+        // A commented-out request is not a request.
+        assert_eq!(
+            bibliography_style("% \\bibliographystyle{plain}\n"),
+            None
+        );
+        assert_eq!(bibliography_style("\\begin{document}x\\end{document}\n"), None);
+        // Base styles ship with every distribution; the natbib and class
+        // families map to their own packages; anything else falls back to
+        // the tlmgr naming convention.
+        for base in ["plain", "abbrv", "unsrt", "alpha", "ieeetr"] {
+            assert_eq!(bib_style_tlmgr(base), "latex", "{base}");
+        }
+        assert_eq!(bib_style_tlmgr("plainnat"), "natbib");
+        assert_eq!(bib_style_tlmgr("splncs04"), "llncs");
+        assert_eq!(bib_style_tlmgr("acm-sigconf-x"), "acm-sigconf-x");
     }
 
     #[test]
