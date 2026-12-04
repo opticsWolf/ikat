@@ -137,8 +137,8 @@ impl ErrorKind {
 pyo3::create_exception!(_core, CompileError, pyo3::exceptions::PyRuntimeError);
 #[cfg(feature = "python")]
 pyo3::create_exception!(_core, SkillNotFound, pyo3::exceptions::PyKeyError);
-/// A `RuntimeError` like `CompileError`, and separate from it: a missing
-/// pdfium is fixable by fetching the library, a failed TeX run is not.
+// A `RuntimeError` like `CompileError`, and separate from it: a missing
+// pdfium is fixable by fetching the library, a failed TeX run is not.
 #[cfg(feature = "python")]
 pyo3::create_exception!(_core, PdfiumNotFound, pyo3::exceptions::PyRuntimeError);
 

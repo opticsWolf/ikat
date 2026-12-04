@@ -1562,10 +1562,12 @@ mod tests {
             };
             let dir = out_dir("pages");
 
-            // --dpi 150 on letter paper: points * 150/72, rounded.
+            // --dpi 150 on letter paper: points * 150/72, rounded. The two
+            // resolution cases write to their own directories, so a run leaves
+            // both sets of files to look at.
             let opts = RenderOpts {
                 pdfium: Some(library.clone()),
-                out_dir: Some(dir.clone()),
+                out_dir: Some(dir.join("dpi")),
                 ..RenderOpts::default()
             };
             let written = render_pages(&fixture(), &opts).expect("render at 150 dpi");
@@ -1599,7 +1601,7 @@ mod tests {
                 dpi: None,
                 width: Some(600),
                 pdfium: Some(library),
-                out_dir: Some(dir.clone()),
+                out_dir: Some(dir.join("width")),
                 ..RenderOpts::default()
             };
             let written = render_pages(&fixture(), &opts).expect("render at 600 px");

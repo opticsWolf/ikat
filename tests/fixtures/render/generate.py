@@ -66,7 +66,7 @@ def check(path: Path) -> None:
     pages = pdf_page_count(path)
     if pages != PAGES:
         raise SystemExit(f"{path.name}: {pages} pages, expected {PAGES}")
-    print(f"{path.name}: {pages} pages, {size} bytes — ok")
+    print(f"{path.name}: {pages} pages, {size} bytes - ok")
 
 
 def build() -> None:
