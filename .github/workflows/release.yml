@@ -155,12 +155,23 @@ jobs:
           mkdir -p dist
           TAG="${{ github.ref_name }}"
           case "$RUNNER_OS" in
-            Windows) cp target/release/ikat.exe "dist/ikat-${TAG}-windows-x86_64.exe" ;;
-            macOS)   cp target/release/ikat "dist/ikat-${TAG}-macos-$(uname -m)" ;;
-            *)       cp target/release/ikat "dist/ikat-${TAG}-linux-x86_64" ;;
+            Windows) NAME="ikat-${TAG}-windows-x86_64" ;;
+            macOS)   NAME="ikat-${TAG}-macos-$(uname -m)" ;;
+            *)       NAME="ikat-${TAG}-linux-x86_64" ;;
           esac
-          # Stage P2: pdfium and its licence belong next to the binary.
-          cp vendor/pdfium/"$PLATFORM"/* dist/
+          # One archive per platform: the binary with pdfium and its
+          # licence next to it (Stage P2). Flat files would collide on
+          # pdfium-LICENSE when the release job gathers every platform.
+          mkdir -p "stage/$NAME"
+          cp vendor/pdfium/"$PLATFORM"/* "stage/$NAME/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/ikat.exe "stage/$NAME/"
+            (cd stage && 7z a -tzip "../dist/$NAME.zip" "$NAME" >/dev/null)
+          else
+            cp target/release/ikat "stage/$NAME/"
+            chmod 755 "stage/$NAME/ikat"
+            tar -C stage -czf "dist/$NAME.tar.gz" "$NAME"
+          fi
           ls -l dist
       - uses: actions/upload-artifact@v4
         with:
@@ -181,6 +192,8 @@ jobs:
       - name: Attach the binaries to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          # No checkout in this job: tell gh which repository it is in.
+          GH_REPO: ${{ github.repository }}
         run: |
           TAG="${{ github.ref_name }}"
           gh release view "$TAG" >/dev/null 2>&1 \
