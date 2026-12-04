@@ -27,7 +27,7 @@ ikat weave DOC.md --toml T.toml --spec S.json [--bib R.bib] [--author NAME…]
 ikat check DOC.tex [--install] [--verbose]                # exit 1 if anything missing
 ikat templates [--template-dir DIR] | ikat template NAME [--show-preset] [--template-dir DIR]
 ikat skeletons [--template-dir DIR] | ikat skeleton skeleton-plain [--template-dir DIR]
-printf 'graph TD\na[x]-->b[y]\n' | ikat flowchart -   # flowcharts, sequenceDiagram, stateDiagram-v2 (header dispatch)
+printf 'graph TD\na[x]-->b[y]\n' | ikat flowchart - [--width W]   # flowcharts, sequenceDiagram, stateDiagram-v2 (header dispatch); --width W (cm) wraps long labels to fit
 echo '{...}' | ikat barchart - [--legend WORD] [--width W]   # JSON payload → tikzpicture
 echo '{...}' | ikat lineplot - [--legend WORD] [--width W]
 ikat barchart --preset fig.json [--legend WORD] [--width W]  # preset file (or - for stdin)

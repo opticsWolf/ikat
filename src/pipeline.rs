@@ -646,16 +646,19 @@ pub fn figure_env(
             Some(f)
                 if looks_like_fraction(f) && !body_tex.contains("[scale=") =>
             {
+                // I-01b: `transform shape` scales node shapes and their
+                // text with the coordinates, so a shrunk diagram never
+                // overflows its span (see `doc::figure_block`).
                 if body_tex.contains("\\begin{tikzpicture}[") {
                     body_tex.replacen(
                         "\\begin{tikzpicture}[",
-                        &format!("\\begin{{tikzpicture}}[scale={f},"),
+                        &format!("\\begin{{tikzpicture}}[scale={f},transform shape,"),
                         1,
                     )
                 } else {
                     body_tex.replacen(
                         "\\begin{tikzpicture}",
-                        &format!("\\begin{{tikzpicture}}[scale={f}]"),
+                        &format!("\\begin{{tikzpicture}}[scale={f},transform shape]"),
                         1,
                     )
                 }
@@ -976,11 +979,13 @@ mod tests {
 
     #[test]
     fn figure_env_injects_tikz_scale_only_for_fractions() {
+        // `transform shape` scales node boxes and text with the
+        // coordinates (I-01b): a shrunk diagram does not overflow.
         let got = figure_env(TIKZ, "C", "l", "column", "top", Some("0.54"), None).unwrap();
-        assert!(got.contains("\\begin{tikzpicture}[scale=0.54]"), "{got}");
+        assert!(got.contains("\\begin{tikzpicture}[scale=0.54,transform shape]"), "{got}");
         let opts = "\\begin{tikzpicture}[>=Stealth]\n\\draw (0,0)--(1,1);\n\\end{tikzpicture}";
         let got = figure_env(opts, "C", "l", "column", "top", Some("0.5"), None).unwrap();
-        assert!(got.contains("\\begin{tikzpicture}[scale=0.5,>=Stealth]"), "{got}");
+        assert!(got.contains("\\begin{tikzpicture}[scale=0.5,transform shape,>=Stealth]"), "{got}");
         // A TeX length is not a scale: the body is untouched.
         let got = figure_env(TIKZ, "C", "l", "column", "top", Some("12pt"), None).unwrap();
         assert!(!got.contains("scale="), "{got}");

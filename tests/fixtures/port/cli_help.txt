@@ -129,13 +129,14 @@ options:
                       $IKAT_TEMPLATE_DIR, then the embedded copies)
 
 === ikat flowchart --help
-usage: ikat flowchart [-h] file
+usage: ikat flowchart [-h] [--width W] file
 
 positional arguments:
   file        file or - for stdin
 
 options:
   -h, --help  show this help message and exit
+  --width W   wrap long node labels to fit W cm (default: natural size)
 
 === ikat barchart --help
 usage: ikat barchart [-h] [--preset PRESET] [--legend LEGEND] [--width W]

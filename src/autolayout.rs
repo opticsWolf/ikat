@@ -442,12 +442,34 @@ fn fit_width(span_w: f64, w1: f64) -> f64 {
     ((0.98 * span_w / w1 * 100.0).round()) / 100.0
 }
 
+/// A diagram declared `wide` (kind default or fence attr) takes the
+/// text width once it is this much wider than one column (I-03): the
+/// span was asked for, a shade over the column is not worth leaving
+/// it. Diagrams that genuinely fit a column keep it.
+const WIDE_SPAN_RATIO: f64 = 1.15;
+
+/// Width and scaled height of a diagram that takes the full text
+/// width: fit to `textwidth_cm` (no `width=` when it already fits),
+/// and the resulting height with the caption allowance.
+fn wide_fit(p: &LayoutPolicy, w1: f64, h1: f64, cap: f64) -> (Option<f64>, f64) {
+    let ww = fit_width(p.textwidth_cm, w1).min(1.0);
+    let width = if ww < 0.995 { Some(ww) } else { None };
+    (width, h1 * ww + cap)
+}
+
 fn fmt2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
 /// Policy core: natural content size plus current attrs in,
 /// recommended `(span, pos, width)` plus reason out.
+///
+/// `declared_wide` says whether the element's effective span — before
+/// adaptation — is `wide` (the `[spans]` kind default or a fence
+/// attribute). A wide span does not exist in a one-column document
+/// (`\textwidth == \columnwidth`), so `p.columns` gates every `wide`
+/// answer here.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn suggest_for(
     p: &LayoutPolicy,
     kind: &str,
@@ -457,15 +479,18 @@ pub(crate) fn suggest_for(
     cur_pos: &str,
     lead: bool,
     floor: f64,
+    declared_wide: bool,
 ) -> (String, String, Option<f64>, String) {
-    let col = p.column_cm;
+    let geo = p.geometry();
+    let col = geo.column_cm;
+    let has_wide = geo.has_wide();
     let cap = p.caption_cm;
     // Page-top budget: content + caption taller than this cannot
     // take a `[t]` top (topfraction/dbltopfraction) — LaTeX refuses
     // the float and defers it (and its queue) toward the end.
-    let top_max = p.top_frac * p.textheight_cm;
+    let top_max = p.top_frac * geo.textheight_cm;
     if kind == "table" {
-        let span = if w1 > p.wide_ratio * col { "wide" } else { "column" };
+        let span = if has_wide && w1 > p.wide_ratio * col { "wide" } else { "column" };
         let tall = h1 + cap;
         if span == "wide" && tall > top_max {
             return (
@@ -477,14 +502,14 @@ pub(crate) fn suggest_for(
                 ),
             );
         }
-        if span == "column" && tall > p.textheight_cm {
+        if span == "column" && tall > geo.textheight_cm {
             return (
                 "column".to_string(),
                 "page".to_string(),
                 None,
                 format!(
                     "table est {tall:.1}cm tall: taller than the {:.1}cm text height, [H] would blast through the page bottom -> dedicated page",
-                    p.textheight_cm
+                    geo.textheight_cm
                 ),
             );
         }
@@ -523,19 +548,44 @@ pub(crate) fn suggest_for(
         return ("column".to_string(), "force".to_string(), None, reason);
     }
     // Diagrams: `width=` shrinks for COLUMN OVERFLOW only, never for
-    // height — coordinates scale but text does not, so shrinking a
-    // tall diagram crowds its labels (proven by probe: a 4-node
-    // pipeline at width=0.45 overlaps adjacent node text). Height is
-    // decided by `pos`: the section lead sits `here` at natural size
-    // (fresh-column odds, fail-soft `[h]` promotion); a non-lead
-    // taller than budget takes a dedicated `page`.
+    // height — `transform shape` scales node text with the
+    // coordinates, but a shrunken diagram is still a small diagram.
+    // Height is decided by `pos`: the section lead sits `here` at
+    // natural size (fresh-column odds, fail-soft `[h]` promotion); a
+    // non-lead taller than budget takes a dedicated `page`.
     let budget = p.here_max_cm + if lead { p.lead_bonus_cm } else { 0.0 };
+    // Wide rule (I-03): a diagram the document declares `wide` takes
+    // the text width as soon as it is meaningfully wider than one
+    // column. Shrinking it into a single column wastes the span it was
+    // given and crowds its node text; `figure*` is what the fence and
+    // `[spans] diagram` asked for.
+    if has_wide && declared_wide && w1 > WIDE_SPAN_RATIO * col {
+        let (width, tall) = wide_fit(p, w1, h1, cap);
+        if tall > top_max {
+            return (
+                "wide".to_string(),
+                "page".to_string(),
+                width,
+                format!(
+                    "diagram est {w1:.1}cm is wider than the {col:.1}cm column and the document gives diagrams the text width: {tall:.1}cm exceeds the {top_max:.1}cm page-top budget -> wide+page"
+                ),
+            );
+        }
+        return (
+            "wide".to_string(),
+            "top".to_string(),
+            width,
+            format!(
+                "diagram est {w1:.1}cm is wider than the {col:.1}cm column and the document gives diagrams the text width -> wide+top"
+            ),
+        );
+    }
     // Tall pre-empt: content taller than `page_frac` of the text height
     // takes a dedicated page even before shrinking is tried — shrinking
     // buys column fit, never in-flow fit. Section leads are exempt
     // (fresh-column odds, decided by `budget` below).
-    if !lead && h1 + cap > p.page_frac * p.textheight_cm {
-        let lim = p.page_frac * p.textheight_cm;
+    if !lead && h1 + cap > p.page_frac * geo.textheight_cm {
+        let lim = p.page_frac * geo.textheight_cm;
         return (
             "column".to_string(),
             "page".to_string(),
@@ -580,15 +630,20 @@ pub(crate) fn suggest_for(
         flag = format!("label floor {floor:.2} capped at fit headroom: crowding risk remains");
     }
     w = w.max(p.min_width);
+    if !has_wide && w > fit {
+        // One column, and no wider float to escape to: the fit wins
+        // over the legibility floor. A shrunken diagram is readable
+        // text-scaled; an overfull box past the column is not.
+        w = fit;
+        flag = format!("one-column document: shrunk to {w:.2} to fit (no wide span to fall back on)");
+    }
     let width = if w < 0.995 { Some(w) } else { None };
     let h = h1 * w + cap;
     // Escape hatch: content that cannot fit a column at all goes
     // wide instead of overflowing a page float — `page` when too
     // tall for a top (same budget as tables), `top` otherwise.
-    if w1 * p.min_width > col {
-        let ww = fit_width(p.textwidth_cm, w1).min(1.0);
-        let width = if ww < 0.995 { Some(ww) } else { None };
-        let tall = h1 * ww + cap;
+    if has_wide && w1 * p.min_width > col {
+        let (width, tall) = wide_fit(p, w1, h1, cap);
         if tall > top_max {
             return (
                 "wide".to_string(),
@@ -739,10 +794,16 @@ pub fn suggest_layout(
                 let (w1, h1, floor) = natural.unwrap_or((0.0, 0.0, 0.0));
                 let lead = section_diagrams == 0;
                 section_diagrams += 1;
+                // The span the fence asks for, before adaptation: a
+                // fence attr wins, else the `[spans]` kind default. A
+                // diagram declared `wide` keeps its span unless it
+                // fits a column anyway (I-03).
+                let declared_wide = cur_span == "wide"
+                    || (cur_span == "default" && cfg.spans.for_kind(kind) == Span::Wide);
                 let (mut span, mut pos, width, mut reason) = if kind == "picture" {
-                    suggest_for(p, "picture", w1, h1, &cur_span, &cur_pos, false, 0.0)
+                    suggest_for(p, "picture", w1, h1, &cur_span, &cur_pos, false, 0.0, false)
                 } else {
-                    suggest_for(p, "diagram", w1, h1, &cur_span, &cur_pos, lead, floor)
+                    suggest_for(p, "diagram", w1, h1, &cur_span, &cur_pos, lead, floor, declared_wide)
                 };
                 tail_page(p, &mut span, &mut pos, &mut reason, total_prose, seen_prose);
                 reason.push_str(&late_note(p, &span, prose_lines));
@@ -783,7 +844,7 @@ pub fn suggest_layout(
                 let (w1, h1) = measure_table(&rows);
                 let cur_span = tattrs.span.map(|s| span_str(&s).to_string()).unwrap_or_else(|| "default".to_string());
                 let cur_pos = tattrs.pos.map(|s| pos_str(&s).to_string()).unwrap_or_else(|| "default".to_string());
-                let (mut span, mut pos, width, mut reason) = suggest_for(p, "table", w1, h1, &cur_span, &cur_pos, false, 0.0);
+                let (mut span, mut pos, width, mut reason) = suggest_for(p, "table", w1, h1, &cur_span, &cur_pos, false, 0.0, false);
                 // The fit ladder via the shared decision: same inputs,
                 // same gate as the weaver, so the suggestion and the
                 // output agree before and after `--apply`. `stacked`
@@ -955,7 +1016,7 @@ pub fn suggest_layout(
         let cur = spec.plot_attrs.get(key).map(|s| s.as_str()).unwrap_or("");
         let (cur_span, cur_pos, cur_width) = crate::pipeline::parse_loose_attrs(cur);
         let (span, pos, width, reason) = if is_preset {
-            suggest_for(p, "plot", w1, h1, &cur_span, &cur_pos, false, 0.0)
+            suggest_for(p, "plot", w1, h1, &cur_span, &cur_pos, false, 0.0, false)
         } else {
             // External plot PDF: same keep-rule as pictures, but the
             // caller applies it through `plot_attrs`, not fences.
@@ -1269,6 +1330,7 @@ mod tests {
             textheight_cm: 23.0,
             column_cm: 8.9,
             textwidth_cm: 17.8,
+            columns: 2,
             caption_cm: 1.0,
             here_max_cm: 7.0,
             page_frac: 0.6,
@@ -1279,6 +1341,31 @@ mod tests {
             top_frac: 0.7,
             tail_lines: 10,
             auto_adapt: true,
+        }
+    }
+
+    /// `suggest_for` with the two-column IEEE policy and no declared
+    /// wide span (the shape most tests pin).
+    fn sug(
+        kind: &str,
+        w1: f64,
+        h1: f64,
+        span: &str,
+        pos: &str,
+        lead: bool,
+        floor: f64,
+    ) -> (String, String, Option<f64>, String) {
+        suggest_for(&pol(), kind, w1, h1, span, pos, lead, floor, false)
+    }
+
+    /// One-column document: `\textwidth == \columnwidth`, no wide span.
+    fn one_col() -> LayoutPolicy {
+        LayoutPolicy {
+            column_cm: 12.65,
+            textwidth_cm: 12.65,
+            textheight_cm: 19.03,
+            columns: 1,
+            ..pol()
         }
     }
 
@@ -1326,7 +1413,7 @@ mod tests {
 
     #[test]
     fn short_table_pins_force() {
-        let (span, pos, width, _) = suggest_for(&pol(), "table", 6.0, 4.0, "default", "default", false, 0.0);
+        let (span, pos, width, _) = sug("table", 6.0, 4.0, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("column", "force"), "short table pins");
         assert!(width.is_none());
     }
@@ -1341,7 +1428,7 @@ mod tests {
 
     #[test]
     fn wide_table_floats_top() {
-        let (span, pos, _, reason) = suggest_for(&pol(), "table", 13.8, 5.0, "default", "default", false, 0.0);
+        let (span, pos, _, reason) = sug("table", 13.8, 5.0, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("wide", "top"));
         assert!(reason.contains("13.8"), "numbers in reason: {reason}");
     }
@@ -1349,11 +1436,11 @@ mod tests {
     #[test]
     fn tall_wide_table_takes_page_not_top() {
         // 24 rows ≈ 13.9cm + caption: fits the 16.1cm top budget.
-        let (span, pos, _, _) = suggest_for(&pol(), "table", 14.0, 13.9, "default", "default", false, 0.0);
+        let (span, pos, _, _) = sug("table", 14.0, 13.9, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("wide", "top"));
         // 41 rows ≈ 23.2cm + caption: [t] cannot hold it — [t]
         // would strand it (and its queue) at the document end.
-        let (span, pos, _, reason) = suggest_for(&pol(), "table", 14.0, 23.2, "default", "default", false, 0.0);
+        let (span, pos, _, reason) = sug("table", 14.0, 23.2, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("wide", "page"));
         assert!(reason.contains("page-top budget"), "names the trap: {reason}");
     }
@@ -1361,11 +1448,11 @@ mod tests {
     #[test]
     fn overtall_column_table_takes_page_not_force() {
         // Taller than the text height: [H] would blast through.
-        let (span, pos, _, reason) = suggest_for(&pol(), "table", 6.0, 24.0, "default", "default", false, 0.0);
+        let (span, pos, _, reason) = sug("table", 6.0, 24.0, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("column", "page"));
         assert!(reason.contains("[H]"), "names the breakage: {reason}");
         // A normal tall-but-fitting column table still pins.
-        let (span, pos, _, _) = suggest_for(&pol(), "table", 6.0, 12.0, "default", "default", false, 0.0);
+        let (span, pos, _, _) = sug("table", 6.0, 12.0, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("column", "force"));
     }
 
@@ -1375,7 +1462,7 @@ mod tests {
         // the width escape shrinks to 0.58 but 17.2cm still exceeds
         // the top budget — dedicated page, not an unholdable top.
         let (span, pos, _, reason) =
-            suggest_for(&pol(), "diagram", 30.0, 28.0, "default", "default", true, 0.0);
+            sug("diagram", 30.0, 28.0, "default", "default", true, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("wide", "page"));
         assert!(reason.contains("page-top budget"), "named: {reason}");
     }
@@ -1453,7 +1540,7 @@ mod tests {
 
     #[test]
     fn tall_diagram_takes_page() {
-        let (span, pos, width, _) = suggest_for(&pol(), "diagram", 5.0, 16.0, "default", "default", false, 0.0);
+        let (span, pos, width, _) = sug("diagram", 5.0, 16.0, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("column", "page"));
         assert!(width.is_none(), "natural width fits the column");
     }
@@ -1461,7 +1548,7 @@ mod tests {
     #[test]
     fn short_diagram_shrinks_to_here() {
         // 17cm-wide pipeline: exact fit with headroom, height fits.
-        let (span, pos, width, _) = suggest_for(&pol(), "diagram", 17.0, 5.0, "default", "default", false, 0.0);
+        let (span, pos, width, _) = sug("diagram", 17.0, 5.0, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("column", "here"));
         assert_eq!(width, Some(0.51), "0.98*8.9/17 to 2dp");
     }
@@ -1475,7 +1562,7 @@ mod tests {
         let (w1, h1) = measure_plot(&plot_preset(), col);
         assert!((w1 - col).abs() < 1e-9, "fills the column, got {w1}");
         assert!(h1 > 0.8 * col && h1 < col, "aspect height, got {h1}");
-        let (span, pos, width, reason) = suggest_for(&pol(), "plot", w1, h1, "default", "default", false, 0.0);
+        let (span, pos, width, reason) = sug("plot", w1, h1, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("column", "force"));
         assert!(width.is_none(), "nothing to shrink: {reason}");
         assert!(reason.contains("width=\\linewidth"), "named: {reason}");
@@ -1515,7 +1602,7 @@ mod tests {
 
     #[test]
     fn picture_keeps_hand_attrs() {
-        let (span, pos, width, reason) = suggest_for(&pol(), "picture", 0.0, 0.0, "wide", "top", false, 0.0);
+        let (span, pos, width, reason) = sug("picture", 0.0, 0.0, "wide", "top", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("wide", "top"));
         assert!(width.is_none());
         assert!(reason.contains("unknown"), "got: {reason}");
@@ -1547,7 +1634,7 @@ mod tests {
     fn floor_binds_over_fit() {
         // 17cm content, fit 0.51, floor 0.57: floor wins under the cap.
         let (span, pos, width, reason) =
-            suggest_for(&pol(), "diagram", 17.0, 5.0, "default", "default", false, 0.57);
+            sug("diagram", 17.0, 5.0, "default", "default", false, 0.57);
         assert_eq!((span.as_str(), pos.as_str()), ("column", "here"));
         assert_eq!(width, Some(0.57), "floor binds: {reason}");
         assert!(reason.contains("floor 0.57"), "named: {reason}");
@@ -1557,15 +1644,93 @@ mod tests {
     fn floor_capped_with_warning() {
         // Floor 0.90 exceeds 1.15x fit (0.59): fit wins, flagged.
         let (_, _, width, reason) =
-            suggest_for(&pol(), "diagram", 17.0, 5.0, "default", "default", false, 0.90);
+            sug("diagram", 17.0, 5.0, "default", "default", false, 0.90);
         assert_eq!(width, Some(0.59), "capped: {reason}");
         assert!(reason.contains("crowding risk remains"), "flagged: {reason}");
     }
 
     #[test]
     fn oversize_diagram_escapes_wide() {
-        let (span, pos, _, _) = suggest_for(&pol(), "diagram", 30.0, 4.0, "default", "default", false, 0.0);
+        let (span, pos, _, _) = sug("diagram", 30.0, 4.0, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("wide", "top"));
+    }
+
+    #[test]
+    fn declared_wide_diagram_takes_the_text_width() {
+        // I-03: 12cm of content in a 8.9cm column, and the document
+        // declares diagrams `wide` -> figure*, not a shrink into one
+        // column (12 < 1.15 * 8.9 = 10.2 was the old behaviour).
+        let (span, pos, width, reason) = suggest_for(
+            &pol(), "diagram", 12.0, 4.0, "wide", "default", false, 0.0, true,
+        );
+        assert_eq!((span.as_str(), pos.as_str()), ("wide", "top"), "{reason}");
+        assert!(width.is_none(), "12cm fits the 17.8cm text width: {width:?}");
+        assert!(reason.contains("gives diagrams the text width"), "{reason}");
+        // 22.9cm still overflows the text width: the wide float scales
+        // to 0.98 * 17.8 / 22.9 = 0.76 and reports it.
+        let (span, pos, width, _) = suggest_for(
+            &pol(), "diagram", 22.9, 6.0, "wide", "default", false, 0.0, true,
+        );
+        assert_eq!((span.as_str(), pos.as_str()), ("wide", "top"));
+        assert_eq!(width, Some(0.76), "fit to the text width");
+    }
+
+    #[test]
+    fn declared_wide_keeps_a_diagram_that_fits_one_column() {
+        // 8cm fits the column: the declared span never widens a float
+        // that sets fine where it is.
+        let (span, pos, width, _) = suggest_for(
+            &pol(), "diagram", 8.0, 4.0, "wide", "default", false, 0.0, true,
+        );
+        assert_eq!((span.as_str(), pos.as_str()), ("column", "here"));
+        assert!(width.is_none());
+        // 10cm is over the column but inside the 1.15x slop: shrink
+        // (the slop keeps diagrams that trim to fit upright).
+        let (span, pos, width, _) = suggest_for(
+            &pol(), "diagram", 10.0, 4.0, "wide", "default", false, 0.0, true,
+        );
+        assert_eq!((span.as_str(), pos.as_str()), ("column", "here"));
+        assert_eq!(width, Some(0.87), "0.98 * 8.9 / 10");
+        // The same 12cm without a declared wide span still shrinks.
+        let (span, _, width, _) = sug("diagram", 12.0, 4.0, "default", "default", false, 0.0);
+        assert_eq!(span.as_str(), "column");
+        assert_eq!(width, Some(0.73));
+    }
+
+    #[test]
+    fn declared_wide_tall_diagram_takes_a_wide_page() {
+        // 28cm tall scaled to 0.76 is 21.3cm: no page top holds it, so
+        // the wide float takes a dedicated page instead of a column
+        // page at natural size.
+        let (span, pos, width, reason) = suggest_for(
+            &pol(), "diagram", 22.9, 28.0, "wide", "default", false, 0.0, true,
+        );
+        assert_eq!((span.as_str(), pos.as_str()), ("wide", "page"), "{reason}");
+        assert_eq!(width, Some(0.76));
+        assert!(reason.contains("page-top budget"), "{reason}");
+    }
+
+    #[test]
+    fn one_column_never_goes_wide() {
+        // I-02: `\textwidth == \columnwidth` — a `figure*` would span
+        // the same measure, and `article` only takes it at a page top.
+        let (span, pos, width, reason) = suggest_for(
+            &one_col(), "diagram", 17.0, 5.0, "wide", "default", false, 0.0, true,
+        );
+        assert_eq!((span.as_str(), pos.as_str()), ("column", "here"), "{reason}");
+        assert_eq!(width, Some(0.73), "0.98 * 12.65 / 17");
+        // Tables likewise: the wide ladder rung does not exist.
+        let (span, pos, _, _) = suggest_for(
+            &one_col(), "table", 13.1, 3.5, "default", "default", false, 0.0, false,
+        );
+        assert_eq!((span.as_str(), pos.as_str()), ("column", "force"));
+        // And no escape hatch: content wider than any readable width
+        // still shrinks to the one column instead of overflowing it.
+        let (span, _, width, _) = suggest_for(
+            &one_col(), "diagram", 40.0, 5.0, "default", "default", false, 0.0, false,
+        );
+        assert_eq!(span.as_str(), "column");
+        assert_eq!(width, Some(0.31), "fit wins over min_width=0.4");
     }
 
     #[test]
@@ -1573,13 +1738,13 @@ mod tests {
         // 30cm wide AND 20cm tall: the wide escape would float it top,
         // but page-tall content takes a dedicated page before shrinking.
         let (span, pos, width, reason) =
-            suggest_for(&pol(), "diagram", 30.0, 20.0, "default", "default", false, 0.0);
+            sug("diagram", 30.0, 20.0, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("column", "page"));
         assert!(width.is_none(), "pre-empt keeps natural size: {width:?}");
         assert!(reason.contains("pre-empt"), "named: {reason}");
         // Section leads stay exempt (fresh-column odds decide below).
         let (_, pos_lead, _, _) =
-            suggest_for(&pol(), "diagram", 5.4, 13.0, "default", "default", true, 0.0);
+            sug("diagram", 5.4, 13.0, "default", "default", true, 0.0);
         assert_eq!(pos_lead.as_str(), "here");
     }
 
@@ -1587,15 +1752,15 @@ mod tests {
     fn section_lead_gets_inflow_bonus() {
         // 13cm content: non-lead trips the tall pre-empt (14 > 13.8)
         // and shrinks past the floor; the lead fits on the bonus.
-        let (_, pos_lead, w_lead, _) = suggest_for(&pol(), "diagram", 5.4, 13.0, "default", "default", true, 0.0);
-        let (_, pos_plain, w_plain, _) = suggest_for(&pol(), "diagram", 5.4, 13.0, "default", "default", false, 0.0);
+        let (_, pos_lead, w_lead, _) = sug("diagram", 5.4, 13.0, "default", "default", true, 0.0);
+        let (_, pos_plain, w_plain, _) = sug("diagram", 5.4, 13.0, "default", "default", false, 0.0);
         assert_eq!(pos_lead.as_str(), "here", "lead stays in-flow");
         assert!(w_lead.is_none(), "lead never shrinks for height: {w_lead:?}");
         assert_eq!(pos_plain.as_str(), "page", "non-lead exiled");
         assert!(w_plain.is_none(), "page floats keep natural size: {w_plain:?}");
 
         // Narrow + short non-lead: in-flow, natural.
-        let (span, pos, width, _) = suggest_for(&pol(), "diagram", 5.0, 3.0, "default", "default", false, 0.0);
+        let (span, pos, width, _) = sug("diagram", 5.0, 3.0, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("column", "here"));
         assert!(width.is_none());
     }
@@ -1603,10 +1768,10 @@ mod tests {
     #[test]
     fn wide_ratio_forgives_slight_overflow() {
         // 9.5cm est in an 8.9cm column: wraps fine, stays column.
-        let (span, pos, _, _) = suggest_for(&pol(), "table", 9.5, 3.5, "default", "default", false, 0.0);
+        let (span, pos, _, _) = sug("table", 9.5, 3.5, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("column", "force"));
         // 13.1cm est is clearly wider: earns the full width.
-        let (span, pos, _, _) = suggest_for(&pol(), "table", 13.1, 3.5, "default", "default", false, 0.0);
+        let (span, pos, _, _) = sug("table", 13.1, 3.5, "default", "default", false, 0.0);
         assert_eq!((span.as_str(), pos.as_str()), ("wide", "top"));
     }
 

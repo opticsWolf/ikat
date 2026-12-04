@@ -96,16 +96,21 @@ fn figure_block(
         match width {
             None => body_tex.to_string(),
             Some(f) if f.parse::<f64>().is_ok() && !body_tex.contains("[scale=") => {
+                // I-01b: `scale=` alone shrinks coordinates but not
+                // node boxes or text, so a scaled flowchart collides
+                // with itself and overflows its span. `transform shape`
+                // applies the transform to node shapes and their text
+                // too: the diagram becomes uniformly smaller.
                 if body_tex.contains("\\begin{tikzpicture}[") {
                     body_tex.replacen(
                         "\\begin{tikzpicture}[",
-                        &format!("\\begin{{tikzpicture}}[scale={f},"),
+                        &format!("\\begin{{tikzpicture}}[scale={f},transform shape,"),
                         1,
                     )
                 } else {
                     body_tex.replacen(
                         "\\begin{tikzpicture}",
-                        &format!("\\begin{{tikzpicture}}[scale={f}]"),
+                        &format!("\\begin{{tikzpicture}}[scale={f},transform shape]"),
                         1,
                     )
                 }
@@ -955,7 +960,15 @@ pub fn convert(
                     let mut pos = attrs.pos.unwrap_or(cfg.floats.pos_default);
                     let mut width = attrs.width.clone();
                     let body = if mode == "inline" {
-                        flowchart_to_tikz_impl(&fence_body, line + 1, &mut notes).map_err(|e| Error {
+                        // The width the weaver is about to place the
+                        // diagram in: L1b wraps long labels to it before
+                        // the picture is measured, so the span/pos/width
+                        // decision below reads the picture it emits.
+                        let target = cfg.layout.auto_adapt.then(|| match span {
+                            Span::Wide => cfg.layout.textwidth_cm,
+                            Span::Column => cfg.layout.column_cm,
+                        });
+                        flowchart_to_tikz_impl(&fence_body, line + 1, target, &mut notes).map_err(|e| Error {
                             msg: format!("mermaid fence #{diagram_idx}: {}", e.msg),
                             ..e
                         })?
@@ -971,6 +984,11 @@ pub fn convert(
                     if cfg.layout.auto_adapt && mode == "inline" {
                         if let Some((w1, h1, floor)) = crate::autolayout::measure_tikz(&body) {
                             let lead = diagram_idx == 0 && table_idx == 0;
+                            // `span` here is already the effective span
+                            // (fence attr, else the kind default): a
+                            // `wide` diagram keeps its span unless it
+                            // fits a column anyway (I-03).
+                            let declared_wide = span == Span::Wide;
                             let (s_span, s_pos, s_width, reason) =
                                 crate::autolayout::suggest_for(
                                     &cfg.layout,
@@ -981,6 +999,7 @@ pub fn convert(
                                     crate::autolayout::pos_str(&pos),
                                     lead,
                                     floor,
+                                    declared_wide,
                                 );
                             let new_span =
                                 if s_span == "column" { Span::Column } else { Span::Wide };
@@ -1074,16 +1093,16 @@ pub fn convert(
                 let tspan = tattrs.span.unwrap_or_else(|| cfg.spans.for_kind("table"));
                 let tpos = tattrs.pos.unwrap_or(cfg.floats.pos_default);
                 let caption_top = tattrs.captionpos.map(|c| c == CaptionPos::Top).unwrap_or(true);
-                // Portrait geometry for the fit ladder: the layout
-                // policy carries the class's own column/text/text
-                // heights, so custom classes fit against their own
-                // measure, and the class column count lets a table
-                // span two of three columns when two suffice.
+                // Portrait geometry for the fit ladder: one source —
+                // the derived (or explicit) `[layout]` geometry of this
+                // document, so a custom class fits against its own
+                // measure and a one-column document never spans.
+                let geo = cfg.geometry();
                 let fit = TableFit {
-                    col_cm: cfg.layout.column_cm,
-                    text_cm: cfg.layout.textwidth_cm,
-                    textheight_cm: cfg.layout.textheight_cm,
-                    columns: cfg.document.columns,
+                    col_cm: geo.column_cm,
+                    text_cm: geo.textwidth_cm,
+                    textheight_cm: geo.textheight_cm,
+                    columns: geo.columns,
                     arraystretch: cfg.tables.arraystretch,
                     landscape: cfg.tables.landscape,
                     span_steps: cfg.tables.span_steps,
@@ -1963,8 +1982,23 @@ mod tests {
     fn figure_width_with_existing_options() {
         let tikz = "\\begin{tikzpicture}[>=Stealth]\n\\node{a};\\end{tikzpicture}";
         let (f, _) = figure_block(tikz, "C", "l", Span::Column, Pos::Top, Some("0.9"), true, &mut Vec::new(), None, 0).unwrap();
-        assert!(f.contains("\\begin{tikzpicture}[scale=0.9,>=Stealth]"));
+        // `transform shape` is what makes the scale apply to node
+        // boxes and text, not only to the coordinates (I-01b).
+        assert!(f.contains("\\begin{tikzpicture}[scale=0.9,transform shape,>=Stealth]"), "{f}");
         assert!(!f.contains("]["));
+    }
+
+    #[test]
+    fn figure_scale_scales_node_text_too() {
+        // A diagram shrunk to 0.54 of the column must shrink its labels
+        // with it, or the boxes overlap and the float overflows (I-01b).
+        let tikz = "\\begin{tikzpicture}\n\\node{a};\\end{tikzpicture}";
+        let (f, _) = figure_block(tikz, "C", "l", Span::Column, Pos::Here, Some("0.54"), true, &mut Vec::new(), None, 0).unwrap();
+        assert!(f.contains("\\begin{tikzpicture}[scale=0.54,transform shape]"), "{f}");
+        // No width attr: untouched, byte for byte.
+        let (f, _) = figure_block(tikz, "C", "l", Span::Column, Pos::Here, None, true, &mut Vec::new(), None, 0).unwrap();
+        assert!(f.contains("\\begin{tikzpicture}\n"), "{f}");
+        assert!(!f.contains("transform shape"));
     }
 
     #[test]

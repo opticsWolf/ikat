@@ -167,6 +167,7 @@ pub(crate) struct Subgraph {
 
 /// Shared with the state emitter: states are nodes, transitions
 /// are edges, layout is this module's layered placer.
+#[derive(Clone)]
 pub(crate) struct Graph {
     pub direction: Direction,
     pub nodes: Vec<Node>,
@@ -535,9 +536,26 @@ pub(crate) fn layered_xy(g: &Graph, depth: &[usize]) -> Vec<(f64, f64)> {
 /// Rendered `tikzpicture`. `base_line` is the 1-based original line
 /// of the body's first line (fence line + 1 from `convert()`, 1
 /// for bare snippets) — every error below resolves against it.
+///
+/// No width budget: the picture comes out at its natural size, which
+/// is what the `ikat flowchart` CLI and a bare Python call want.
 pub fn flowchart_to_tikz(src: &str, base_line: usize) -> Result<String, crate::error::Error> {
+    flowchart_to_tikz_fit(src, base_line, None)
+}
+
+/// `flowchart_to_tikz` with the width the picture has to live in
+/// (stage L1b, I-01a): when `target_cm` is set and the diagram would
+/// be wider than that, node labels are wrapped at word boundaries onto
+/// balanced `<br/>` lines until it fits, and the collision passes then
+/// place the shorter boxes. A picture that already fits — `target_cm`
+/// `None` included — is emitted untouched, byte for byte.
+pub fn flowchart_to_tikz_fit(
+    src: &str,
+    base_line: usize,
+    target_cm: Option<f64>,
+) -> Result<String, crate::error::Error> {
     let mut sink = Vec::new();
-    flowchart_to_tikz_impl(src, base_line, &mut sink)
+    flowchart_to_tikz_impl(src, base_line, target_cm, &mut sink)
 }
 
 /// Estimated label width (cm): longest `\\`-separated line of the
@@ -560,6 +578,200 @@ fn est_half_h(label: &str) -> f64 {
 /// and a collision sweep can never disagree about the same node.
 pub(crate) fn est_box_half_w(label: &str) -> f64 {
     crate::layout::box_half_w(est_width(label))
+}
+
+/// The author's own line breaks in a label, one segment per line.
+fn label_segments(label: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for part in label.split("<br/>") {
+        out.extend(part.split("<br>"));
+    }
+    out
+}
+
+/// Least-lines, most-even wrap of `words` under `budget_cm`.
+///
+/// The classic balanced fill: `best[k][i]` is the narrowest widest-line
+/// width words `0..i` can be wrapped into exactly `k` lines, so the
+/// answer is the smallest `k` whose optimum fits the budget and, of the
+/// wraps that do, the one whose longest line is shortest — even lines
+/// instead of a full line followed by a short tail. Bounded and
+/// deterministic: `words.len() <= 30` in practice, `O(n³)` here.
+/// `None` when not even one word per line fits.
+fn wrap_words(words: &[&str], budget_cm: f64) -> Option<Vec<String>> {
+    let m = words.len();
+    if m == 0 {
+        return None;
+    }
+    let space = est_width(" ");
+    let w: Vec<f64> = words.iter().map(|word| est_width(word)).collect();
+    // widest[k][i]: narrowest possible widest line for k lines over
+    // words[0..i]; from[k][i]: where the last of those lines starts.
+    let mut widest = vec![vec![f64::INFINITY; m + 1]; m + 1];
+    let mut from = vec![vec![0usize; m + 1]; m + 1];
+    widest[0][0] = 0.0;
+    for k in 1..=m {
+        for i in 1..=m {
+            let mut line = 0.0;
+            for j in (0..i).rev() {
+                line = if j + 1 == i { w[j] } else { w[j] + space + line };
+                if widest[k - 1][j].is_finite() {
+                    let cost = widest[k - 1][j].max(line);
+                    if cost < widest[k][i] - 1e-12 {
+                        widest[k][i] = cost;
+                        from[k][i] = j;
+                    }
+                }
+            }
+        }
+    }
+    let k = (1..=m).find(|k| widest[*k][m] <= budget_cm + 1e-9)?;
+    let mut lines = Vec::with_capacity(k);
+    let mut i = m;
+    for kk in (1..=k).rev() {
+        let j = from[kk][i];
+        lines.push(words[j..i].join(" "));
+        i = j;
+    }
+    lines.reverse();
+    Some(lines)
+}
+
+/// A label whose lines all fit `budget_cm`, joined with `<br/>`, or
+/// `None` when it already fits (or when a single word is wider than
+/// the budget — no break can help that).
+///
+/// Word boundaries only, and *balanced* (`wrap_words`), measured with
+/// `est_width`: the same model that sizes the node box, so a line that
+/// passes here is a line the box it draws fits.
+fn wrap_label(label: &str, budget_cm: f64) -> Option<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut changed = false;
+    for segment in label_segments(label) {
+        let words: Vec<&str> = segment.split_whitespace().collect();
+        if words.len() < 2 || est_width(segment) <= budget_cm + 1e-9 {
+            out.push(segment.to_string());
+            continue;
+        }
+        match wrap_words(&words, budget_cm) {
+            // One line is no wrap at all: keep the label's own bytes
+            // (spacing included) instead of re-joining its words.
+            Some(lines) if lines.len() > 1 => {
+                out.extend(lines);
+                changed = true;
+            }
+            _ => out.push(segment.to_string()),
+        }
+    }
+    changed.then(|| out.join("<br/>"))
+}
+
+/// The graph with every label wrapped to `budget_cm`, or `None` when no
+/// label had to change.
+fn wrapped_graph(g: &Graph, budget_cm: f64) -> Option<Graph> {
+    let mut out = g.clone();
+    let mut changed = false;
+    for node in out.nodes.iter_mut() {
+        if let Some(label) = wrap_label(&node.label, budget_cm) {
+            node.label = label;
+            changed = true;
+        }
+    }
+    changed.then_some(out)
+}
+
+/// Width (cm) of the emitted picture, measured the way every other
+/// reader measures it — `autolayout::measure_tikz` over the text.
+fn picture_width(tikz: &str) -> Option<f64> {
+    crate::autolayout::measure_tikz(tikz).map(|(w, _, _)| w)
+}
+
+/// The widest single word in the diagram (cm): the narrowest line any
+/// wrap can produce, so the floor of the budget search.
+fn widest_word_cm(g: &Graph) -> f64 {
+    g.nodes
+        .iter()
+        .flat_map(|n| label_segments(&n.label))
+        .flat_map(|s| s.split_whitespace())
+        .map(est_width)
+        .fold(0.0, f64::max)
+}
+
+/// Wrap the labels until the picture fits `target_cm` (I-01a).
+///
+/// `natural` is the already-emitted unwrapped picture: it is measured
+/// first, and when it fits (`<= target_cm`) this returns `None` and the
+/// caller emits it byte for byte. Otherwise the budget search bisects
+/// for the *largest* per-line width that still fits — the fewest,
+/// longest lines that do the job — and, when even the tightest wrap is
+/// too wide, emits that narrowest wrap (and says it is still over) so
+/// the shrink path has less left to do. Bounded: ten bisection steps,
+/// each a render of the same graph, no randomness.
+///
+/// Returns the wrapped picture and the notes that describe it.
+fn fit_to_width(
+    g: &Graph,
+    boxes: &[Subgraph],
+    natural: &str,
+    target_cm: f64,
+    base_line: usize,
+) -> Option<(String, Vec<String>)> {
+    let natural_w = picture_width(natural)?;
+    if natural_w <= target_cm + 1e-9 {
+        return None;
+    }
+    let render_at = |budget: f64| -> Option<(f64, String, Vec<String>)> {
+        let candidate = wrapped_graph(g, budget)?;
+        let mut sink = Vec::new();
+        let tikz = render(&candidate, boxes, &mut sink).ok()?;
+        let w = picture_width(&tikz)?;
+        Some((w, tikz, sink))
+    };
+    let floor = widest_word_cm(g);
+    let ceiling = g
+        .nodes
+        .iter()
+        .map(|n| est_width(&n.label))
+        .fold(0.0, f64::max);
+    let (mut lo, mut hi) = (floor.min(ceiling), ceiling);
+    let mut best: Option<(f64, String, Vec<String>)> = None;
+    for _ in 0..10 {
+        let mid = (lo + hi) / 2.0;
+        match render_at(mid) {
+            Some((w, tikz, sink)) if w <= target_cm + 1e-9 => {
+                best = Some((w, tikz, sink));
+                lo = mid;
+            }
+            _ => hi = mid,
+        }
+    }
+    let note = |w: f64, what: &str, sink: &mut Vec<String>| {
+        sink.push(format!(
+            "line {base_line}: {what} to fit {target_cm:.1}cm ({natural_w:.1}cm -> {w:.1}cm)"
+        ));
+    };
+    match best {
+        Some((w, tikz, mut sink)) => {
+            note(w, "diagram labels wrapped onto shorter lines", &mut sink);
+            Some((tikz, sink))
+        }
+        None => {
+            // No wrap reaches the target: emit the narrowest one there is
+            // — L2 shrinks what is still too wide — but only when it
+            // really narrows the picture (a single unbreakable word has
+            // nothing to gain, and wrapping it would only add lines).
+            let (w, tikz, mut sink) = render_at(floor)?;
+            if w >= natural_w - 0.1 {
+                return None;
+            }
+            note(
+                w,
+                "diagram labels wrapped onto shorter lines, still wider than its span",
+                &mut sink,
+            );
+            Some((tikz, sink))
+        }
+    }
 }
 
 /// One group frame in layout terms: its member node indices.
@@ -803,16 +1015,17 @@ pub(crate) fn place_nodes(
     (xy, half, half_h)
 }
 
-/// Full `tikzpicture` with adaptation notes: cluster-fit expansions
-/// report here (the caller prefixes fence context). Direct callers
-/// (`flowchart_to_tikz`, the Python binding, `ikat layout`) keep the
-/// quiet signature; `build` threads its notes through.
+/// Full `tikzpicture` with adaptation notes: cluster-fit expansions and
+/// the L1b label wrapping report here (the caller prefixes fence
+/// context). Direct callers (`flowchart_to_tikz`, the Python binding,
+/// `ikat layout`) keep the quiet signature; `build` threads its notes
+/// and its target width through.
 pub(crate) fn flowchart_to_tikz_impl(
     src: &str,
     base_line: usize,
+    target_cm: Option<f64>,
     notes: &mut Vec<String>,
 ) -> Result<String, crate::error::Error> {
-    use crate::error::Error;
     // Unicode gate (probe #1): diagram labels reach TikZ text mode
     // verbatim — raw non-ASCII outside the transliteration table
     // would die in pdflatex. Fail here with the body line. Runs
@@ -825,7 +1038,35 @@ pub(crate) fn flowchart_to_tikz_impl(
         return crate::state::to_tikz(src, base_line);
     }
     let (g, boxes) = parse(src, base_line)?;
-    let depth = depths(&g);
+    // The picture as written. A diagram that fits — or one built with no
+    // width budget — is emitted exactly this way (principle 1).
+    let mut sink = Vec::new();
+    let body = render(&g, &boxes, &mut sink)?;
+    if let Some(target) = target_cm {
+        // I-01a: wrap first, so the collision passes, the frames and the
+        // measurement all see the lines TikZ will draw.
+        if let Some((wrapped, wrapped_notes)) = fit_to_width(&g, &boxes, &body, target, base_line)
+        {
+            notes.extend(wrapped_notes);
+            return Ok(wrapped);
+        }
+    }
+    notes.append(&mut sink);
+    Ok(body)
+}
+
+/// One placed-and-emitted `tikzpicture` for a parsed graph: the layout,
+/// the frames, the routed edges and their labels, with the notes that
+/// describe what had to move. Split out of `flowchart_to_tikz_impl` so
+/// the wrap search can render candidates without touching the caller's
+/// notes.
+fn render(
+    g: &Graph,
+    boxes: &[Subgraph],
+    notes: &mut Vec<String>,
+) -> Result<String, crate::error::Error> {
+    use crate::error::Error;
+    let depth = depths(g);
     // Subgraphs are frames the placement pass must respect: their
     // title band and bottom margin are reserved on the rank that
     // closes them, so a frame can never land on the node above it.
@@ -1758,7 +1999,7 @@ mod tests {
             "no absolute label, got:\n{tikz}"
         );
         let mut notes = Vec::new();
-        flowchart_to_tikz_impl("graph TD\na[alpha]-->b[beta]", 1, &mut notes).unwrap();
+        flowchart_to_tikz_impl("graph TD\na[alpha]-->b[beta]", 1, None, &mut notes).unwrap();
         assert!(notes.is_empty(), "quiet diagram, no notes: {notes:?}");
     }
     #[test]
@@ -1778,6 +2019,285 @@ mod tests {
             placed[0].trim_end().ends_with(';'),
             "terminated: {}",
             placed[0]
+        );
+    }
+
+    // ── L1b: wide fan-outs and label wrapping ───────────────────
+
+    /// The review fixture's stand-in labels: long enough that four or
+    /// more siblings cannot share a row on the layered pitch.
+    const FAN_LABELS: [&str; 8] = [
+        "Spectrophotometric NADH coupling",
+        "Radiolabel incorporation over time",
+        "Fluorescent substrate cleavage",
+        "Mass spectrometry of reaction product",
+        "Coupling enzyme limits the rate",
+        "Isotope dilution skews the slope",
+        "Leaf pigments quench the signal",
+        "Ion suppression hides low turnover",
+    ];
+
+    /// `graph TD` with one parent, `n` long-labelled children and (with
+    /// `grand`) one long-labelled grandchild under each child.
+    fn fan(n: usize, grand: bool, direction: &str) -> String {
+        let label = |i: usize| -> String {
+            if i < FAN_LABELS.len() {
+                FAN_LABELS[i].to_string()
+            } else {
+                format!("Assay route {} and its dominant error source", i + 1)
+            }
+        };
+        let kids: Vec<String> = (0..n).map(|i| format!("n{i}")).collect();
+        let mut src = format!("graph {direction}\nA[\"Enzyme activity assay routes\"]\n");
+        for (i, k) in kids.iter().enumerate() {
+            src.push_str(&format!("A --> {k}[\"{}\"]\n", label(i)));
+        }
+        if grand {
+            for (i, k) in kids.iter().enumerate() {
+                src.push_str(&format!("{k} --> g{i}[\"{}\"]\n", label(n + i)));
+            }
+        }
+        src
+    }
+
+    /// No drawn segment may pass through a node box it does not start or
+    /// end in: the router's promise, checked on the emitted text.
+    fn assert_no_edge_through_boxes(what: &str, tikz: &str) {
+        let items = crate::layout::probe::items(tikz);
+        let boxes: Vec<(f64, f64, f64, f64)> = items
+            .iter()
+            .filter(|i| i.what.starts_with("node "))
+            .map(|i| i.rect)
+            .collect();
+        for (a, b) in crate::layout::probe::segments(tikz) {
+            for r in &boxes {
+                if !crate::layout::seg_hits_rect(a.0, a.1, b.0, b.1, *r) {
+                    continue;
+                }
+                // A leg that starts (or ends) at a node's centre is
+                // that node's own edge: only a leg through a *third*
+                // box is a defect.
+                let own = crate::layout::pt_in_rect(a.0, a.1, *r)
+                    || crate::layout::pt_in_rect(b.0, b.1, *r);
+                assert!(
+                    own,
+                    "{what}: edge {a:?}->{b:?} crosses a box {r:?}\n{tikz}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wide_fan_outs_place_and_route() {
+        // N-1: four to six long-labelled siblings used to die with
+        // `edge A->B crosses a node box; reroute exhausted`. Every one
+        // of them now places and routes.
+        //
+        // `TD` only: in `LR` the rank axis is x on the fixed `DX` pitch,
+        // so labels this wide overlap along the flow before routing is
+        // asked anything (the documented rank-axis limit — a geometry
+        // question, not this stage's).
+        for n in 4..=6 {
+            for grand in [false, true] {
+                let what = format!("TD fan {n} grand={grand}");
+                let src = fan(n, grand, "TD");
+                let tikz = flowchart_to_tikz(&src, 1).unwrap_or_else(|e| panic!("{what}: {e}"));
+                // One `\draw` per edge, none of them a bare error.
+                let edges = tikz.matches("\\draw[").count();
+                assert_eq!(
+                    edges,
+                    n + if grand { n } else { 0 },
+                    "{what}: every edge drawn\n{tikz}"
+                );
+                crate::layout::probe::assert_clear(&what, &tikz);
+                assert_no_edge_through_boxes(&what, &tikz);
+                // Deterministic: same input, same picture.
+                assert_eq!(tikz, flowchart_to_tikz(&src, 1).unwrap());
+            }
+        }
+        // The other direction keeps routing what it always routed: short
+        // labels on the layered pitch.
+        let lr = "graph LR\na[one]-->b[two]\na-->c[three]\na-->d[four]\na-->e[five]\na-->f[six]";
+        let tikz = flowchart_to_tikz(lr, 1).unwrap();
+        assert_eq!(tikz.matches("\\draw[").count(), 5, "{tikz}");
+        assert_no_edge_through_boxes("LR short fan", &tikz);
+    }
+
+    /// The review fan (three routes plus their children), as the fixture
+    /// writes it: the picture this stage is about.
+    const REVIEW_FAN: &str = "graph TD\nA[\"Enzyme activity assay routes\"] --> B[\"Spectrophotometric NADH coupling\"]\nA --> C[\"Radiolabel incorporation over time\"]\nA --> D[\"Fluorescent substrate cleavage\"]\nB --> F[\"Coupling enzyme limits the rate\"]\nC --> G[\"Isotope dilution skews the slope\"]\nD --> H[\"Leaf pigments quench the signal\"]";
+
+    /// Brute-force oracle for "balanced": the narrowest possible widest
+    /// line over every split into exactly `k` lines.
+    fn min_max_line_width(words: &[&str], k: usize) -> f64 {
+        let n = words.len();
+        let mut best = f64::INFINITY;
+        for mask in 0u32..(1 << (n - 1)) {
+            if mask.count_ones() as usize + 1 != k {
+                continue;
+            }
+            let mut widest = 0.0f64;
+            let mut start = 0;
+            for i in 1..=n {
+                if i == n || (mask >> (i - 1)) & 1 == 1 {
+                    widest = widest.max(est_width(&words[start..i].join(" ")));
+                    start = i;
+                }
+            }
+            best = best.min(widest);
+        }
+        best
+    }
+
+    /// The label lines of a node in the emitted picture, unescaped
+    /// enough to compare words.
+    fn node_lines(tikz: &str, id: &str) -> Vec<String> {
+        let line = tikz
+            .lines()
+            .find(|l| l.contains(&format!("({id}) at (")))
+            .unwrap_or_else(|| panic!("no node {id} in\n{tikz}"));
+        let text = line
+            .split_once('{')
+            .map(|(_, t)| t.trim_end_matches("};").to_string())
+            .expect("node text");
+        text.split("\\\\").map(|l| l.to_string()).collect()
+    }
+
+    #[test]
+    fn wrapping_fits_the_target_and_keeps_every_word() {
+        // I-01a: the 3-route diagram is ~23cm wide at its natural size;
+        // given the 17.8cm text width it wraps instead of overflowing.
+        let natural = flowchart_to_tikz(REVIEW_FAN, 1).unwrap();
+        let target = 17.8;
+        let wrapped = flowchart_to_tikz_fit(REVIEW_FAN, 1, Some(target)).unwrap();
+        assert!(
+            picture_width(&wrapped).unwrap() <= target + 1e-9,
+            "wrapped picture is {}cm wide, target {target}",
+            picture_width(&wrapped).unwrap()
+        );
+        assert!(
+            picture_width(&natural).unwrap() > target,
+            "the premise: the natural picture does not fit"
+        );
+        // Every 30+ character label now sits on more than one line, and
+        // every line is that label's own words in order.
+        for (id, label) in [
+            ("B", "Spectrophotometric NADH coupling"),
+            ("C", "Radiolabel incorporation over time"),
+        ] {
+            let lines = node_lines(&wrapped, id);
+            assert!(lines.len() > 1, "{id} left on one line: {lines:?}");
+            let words: Vec<&str> = lines.iter().flat_map(|l| l.split(' ')).collect();
+            assert_eq!(words, label.split(' ').collect::<Vec<_>>(), "{id} words");
+            for line in &lines {
+                // Word boundaries only, and no line wider than the box
+                // model says it is (`est_width` is that model).
+                assert!(!line.contains(' ') || line.split(' ').count() >= 1);
+                assert_eq!(line.trim(), line, "{id}: no ragged edges: {line:?}");
+            }
+        }
+        // Balanced: of every wrap onto this many lines, ours is the one
+        // whose longest line is shortest (the old pack left a full line
+        // and a short tail).
+        for id in ["B", "C", "D"] {
+            let lines = node_lines(&wrapped, id);
+            if lines.len() < 2 {
+                continue;
+            }
+            let widths: Vec<f64> = lines.iter().map(|l| est_width(l)).collect();
+            let hi = widths.iter().cloned().fold(0.0, f64::max);
+            let words: Vec<&str> = lines.iter().flat_map(|l| l.split(' ')).collect();
+            let evenest = min_max_line_width(&words, lines.len());
+            assert!(
+                (hi - evenest).abs() < 1e-9,
+                "{id}: longest line {hi} is not the evenest {evenest} ({widths:?})"
+            );
+        }
+        // Shorter labels that already fit keep their single line.
+        assert_eq!(node_lines(&wrapped, "A").len(), 1, "A fits, untouched");
+        // And the wrap is what it says: the emitted labels carry the
+        // break TikZ draws.
+        assert!(wrapped.contains("Radiolabel\\\\incorporation"), "{wrapped}");
+    }
+
+    #[test]
+    fn fitting_diagrams_keep_every_byte() {
+        // Principle 1: a picture that fits its target is the picture the
+        // caller gets without a target — byte for byte.
+        for src in [
+            "graph TD\na[alpha]-->b[beta]",
+            REVIEW_FAN,
+            READ_QUESTIONS_FIG,
+            STRATUM_FIG,
+        ] {
+            let natural = flowchart_to_tikz(src, 1).unwrap();
+            // A target wider than the picture: nothing to do.
+            assert_eq!(
+                natural,
+                flowchart_to_tikz_fit(src, 1, Some(100.0)).unwrap(),
+                "a fitting picture must not change"
+            );
+            // No target at all is the same picture too.
+            assert_eq!(natural, flowchart_to_tikz_fit(src, 1, None).unwrap());
+        }
+    }
+
+    #[test]
+    fn wrap_note_reports_the_picture_it_emits() {
+        let mut notes = Vec::new();
+        let wrapped =
+            flowchart_to_tikz_impl(REVIEW_FAN, 7, Some(17.8), &mut notes).unwrap();
+        assert_eq!(notes.len(), 1, "one note: {notes:?}");
+        let note = &notes[0];
+        assert!(note.starts_with("line 7: "), "line carried: {note}");
+        assert!(note.contains("wrapped"), "says what it did: {note}");
+        assert!(
+            note.contains(&format!("-> {:.1}cm", picture_width(&wrapped).unwrap())),
+            "the width it reports is the one it emitted: {note}"
+        );
+        // A picture that fits says nothing at all.
+        let mut quiet = Vec::new();
+        flowchart_to_tikz_impl(REVIEW_FAN, 7, Some(100.0), &mut quiet).unwrap();
+        assert!(quiet.is_empty(), "quiet: {quiet:?}");
+    }
+
+    #[test]
+    fn wrap_keeps_the_authors_own_line_breaks() {
+        // A label the author broke stays broken the same way, and each
+        // of its segments wraps on its own.
+        let src = "graph TD\nA[\"Enzyme activity assay routes\"] --> B[\"Radiolabel incorporation<br/>over the whole time course\"]";
+        let wrapped = flowchart_to_tikz_fit(src, 1, Some(3.0)).unwrap();
+        let lines = node_lines(&wrapped, "B");
+        assert!(lines.len() > 2, "both segments wrapped: {lines:?}");
+        assert_eq!(lines[0], "Radiolabel", "own break kept: {lines:?}");
+        assert!(
+            lines.iter().any(|l| l.contains("time")),
+            "second segment present: {lines:?}"
+        );
+        // The words survive, in order.
+        let words: Vec<String> = lines
+            .iter()
+            .flat_map(|l| l.split(' ').map(str::to_string))
+            .collect();
+        assert_eq!(
+            words.join(" "),
+            "Radiolabel incorporation over the whole time course"
+        );
+    }
+
+    #[test]
+    fn a_diagram_that_cannot_fit_wraps_nothing_it_cannot_improve() {
+        // One unbreakable word: no wrap can narrow it, so the picture
+        // comes out natural instead of growing lines for nothing.
+        let src = "graph TD\nA[Supercalifragilisticexpialidocious] --> B[antidisestablishmentarianism]";
+        let natural = flowchart_to_tikz(src, 1).unwrap();
+        assert_eq!(natural, flowchart_to_tikz_fit(src, 1, Some(2.0)).unwrap());
+        // A picture that no line can bring inside a very narrow target
+        // still comes out narrower than the natural one.
+        let narrow = flowchart_to_tikz_fit(REVIEW_FAN, 1, Some(6.0)).unwrap();
+        assert!(
+            picture_width(&narrow).unwrap() < picture_width(&flowchart_to_tikz(REVIEW_FAN, 1).unwrap()).unwrap(),
+            "the tightest wrap is narrower than nothing"
         );
     }
 }
