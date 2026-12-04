@@ -9,11 +9,14 @@ pdfium lookup. That directory is where a wheel keeps the library it bundles
 directory.
 
 pdfium is a run-time dependency and **binds once per process**: the first call
-resolves a library (in `docs/PLAN-RENDER.md` §4's order — the `pdfium` argument,
-`IKAT_PDFIUM`, the executable's directory, this package directory, a source
-checkout's `vendor/pdfium/<platform>/`, then the system library path) and every
-later call in the same process reuses it. Point at another library in a fresh
-process.
+resolves a library and every later call in the same process reuses it, so point
+at another one in a fresh process. The order is `docs/PLAN-RENDER.md` §4's: the
+`pdfium` argument, `IKAT_PDFIUM`, the executable's directory, this package
+directory, then — debug builds only — the source checkout's
+`vendor/pdfium/<platform>/`, and on Linux only pdfium's own system search. The
+current directory is never searched, in any build: neither `ikat render x.pdf`
+nor `render_pages("x.pdf")` loads a library that happens to sit where the
+process was started.
 
 Errors are the classes the rest of the API raises: `ValueError` for a bad page
 spec or option, `FileNotFoundError` for a missing PDF, and

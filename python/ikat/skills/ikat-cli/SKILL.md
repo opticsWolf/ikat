@@ -78,9 +78,13 @@ ikat version
   `1`, `1,3-5`, `8-`, `-3`, `all` (the default), duplicates rendered
   twice. `--dpi` (default 150) and `--width` are mutually exclusive,
   `--format webp` is lossless, `--quality` applies to jpg only. Not
-  found → `PdfiumNotFound` (exit 1) naming every place tried: set
-  `IKAT_PDFIUM`, pass `--pdfium`, or run `python scripts/fetch_pdfium.py`
-  in a source checkout.
+  found → `PdfiumNotFound` (exit 1) naming the places tried; the lookup
+  is `--pdfium`, `IKAT_PDFIUM`, the executable's directory, the installed
+  package directory, then (debug builds only) the checkout's
+  `vendor/pdfium/<platform>/`, and on Linux only the system search — never
+  the current directory. In a source checkout run
+  `python scripts/fetch_pdfium.py` and export
+  `IKAT_PDFIUM=vendor/pdfium/<platform>`.
 - Subset issues never fail the weave: lists, unicode fallbacks, figures, footnotes, and captionless tables render with notes on stderr (same channel as the auto-adapt fixes).
 - `skills` manages the bundled agent skill packs: `list` shows names
   and triggers, `show NAME` prints the SKILL.md verbatim, `install`

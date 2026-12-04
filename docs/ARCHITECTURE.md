@@ -527,10 +527,16 @@ pdfium is a **run-time** dependency, not a build one: `pdfium-render` ships
 pre-generated bindings and `dlopen`s the library, so nothing C/C++ is needed to
 compile and `cargo test` builds without it. The lookup order is the plan's
 (explicit path, `IKAT_PDFIUM`, the executable's directory, the installed `ikat`
-package directory, `vendor/pdfium/<platform>/` in a source checkout, then the
-system path) and it **binds once per process** — the first call's library wins,
-which is why `PdfiumNotFound` arrives as a `RuntimeError` subclass with every
-place tried in its message. `scripts/fetch_pdfium.py` pins one
+package directory, then in **debug** builds only the checkout's
+`vendor/pdfium/<platform>/`, and on **Linux only** pdfium's own system search)
+and it **binds once per process** — the first call's library wins, which is why
+`PdfiumNotFound` arrives as a `RuntimeError` subclass with the places tried in
+its message. Since the P2 review the lookup is deliberately closed to
+implicit directories: the current directory and its ancestors are never
+searched (a downloaded repo's `vendor/pdfium/<platform>/pdfium.dll` must not
+load), release builds compile the checkout step out, and Windows/macOS get no
+system-library fallback because their loaders' search order includes
+attacker-influenced directories (CWE-427). `scripts/fetch_pdfium.py` pins one
 `bblanchon/pdfium-binaries` release with per-archive sha256; wheels carry the
 library and `pdfium-LICENSE` inside `python/ikat/`, release archives carry them
 next to `ikat(.exe)`.
@@ -566,7 +572,12 @@ renames the surface is an API break, not a port.
   `parse_page_spec`, and the one thing Python knows that the core cannot:
   `Path(__file__).parent`, the installed package directory where a wheel keeps
   its bundled pdfium (§3.7). `PdfiumNotFound` is `_core`'s object, re-exported.
-- `cli.py`: the console-script shim (§4.3).
+- `cli.py`: the console-script shim (§4.3). Since the P2 hardening it also
+  hands the wheel's bundled pdfium to the Rust lookup as `IKAT_PDFIUM`
+  (`_bundled_pdfium`) when the environment names none — `ikat.render` passes
+  its package directory explicitly, and the console script is the other host of
+  the same `cli::run`. `_core.pdfium_library_name()` /
+  `_core.pdfium_platform_dir()` keep the platform vocabulary in `src/render.rs`.
 - `mcp_server.py`: the FastMCP transport glue (§4.3).
 - `skills/__init__.py`: `InstallResult`, `default_destinations`, the
   `install` mapping — and `SkillNotFound`, which is `_core`'s.

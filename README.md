@@ -75,9 +75,11 @@ pgfplots emission, layout suggestions, package checks, templates,
 skeletons, and the skills installer. Exporting pages out of an
 existing PDF (`ikat render`, `ikat overview`) needs a TeX install
 neither: the wheel bundles pdfium (~5 MB) and the release binaries
-ship it next to `ikat`; in a source checkout run
-`python scripts/fetch_pdfium.py` once (or point `IKAT_PDFIUM` / `--pdfium`
-at a library). PDF output additionally needs
+ship it next to `ikat`. In a source checkout run
+`python scripts/fetch_pdfium.py` once and export
+`IKAT_PDFIUM=vendor/pdfium/<platform>` (or pass `--pdfium`); the lookup
+never searches the current directory, so a library planted in a downloaded
+repo is not loaded. PDF output additionally needs
 a TeX distribution with `pdflatex` on PATH —
 [TinyTeX](https://yihui.org/tinytex) is the lightweight default;
 skip the classic toolchain entirely with `--engine texres` (a

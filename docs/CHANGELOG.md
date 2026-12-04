@@ -43,6 +43,33 @@ changes, version stays 0.20.0, and `tests/fixtures/port/generate.py --check` is
   `tests/test_render.py` pins the Python contract including the error classes
   in subprocesses (the binding is process-global). The render tests now clean
   their `%TEMP%` trees up through a `Drop` guard, a P1 leftover.
+- **Hardened pdfium lookup (security fix, CWE-427).** The first cut of
+  §4 walked `std::env::current_dir()` and its ancestors for
+  `vendor/pdfium/<platform>/` and always kept pdfium's system-library
+  binding, so `ikat render x.pdf` inside a downloaded repo or archive would
+  load and execute that tree's `pdfium.dll`; the `CARGO_MANIFEST_DIR` root
+  baked into release artifacts named a CI build path that can be creatable
+  on a user machine; and Windows' `LoadLibrary` order (macOS `dlopen`
+  fallbacks) include the current directory. The lookup is now exactly
+  `--pdfium`, `IKAT_PDFIUM`, the executable's directory, the installed
+  package directory, then `<CARGO_MANIFEST_DIR>/vendor/pdfium/<platform>/`
+  in **debug** builds only (one directory, no ancestor walk — release builds
+  compile the path out), and pdfium's own system search on **Linux only**.
+  The current directory is never searched in any build, and `PdfiumNotFound`
+  lists only the places actually tried. Consequences: the release pytest
+  lane gets `IKAT_PDFIUM` from a new `tests/conftest.py` (which fails
+  loudly, never skips, when the library is missing), the binary release
+  job copies the library next to `ikat(.exe)` before its render smoke test,
+  and `maturin develop --release` in a checkout needs
+  `IKAT_PDFIUM=vendor/pdfium/<platform>` (a debug build still finds it).
+  Fixing the release lanes found a second gap: a wheel's **console script**
+  could never reach the library the wheel bundles (only `ikat.render` passed
+  the package directory), so `ikat render` from a `pip install` failed unless
+  the user set `IKAT_PDFIUM`. `python/ikat/cli.py` now hands that directory
+  over itself, and `_core.pdfium_library_name()` /
+  `_core.pdfium_platform_dir()` give the Python hosts one vocabulary for the
+  platform names; the wheel job's smoke test renders through the console
+  script as well as the API.
 - **Docs**: `ikat-cli`/`ikat-api` SKILL.md packs, `docs/QUICKREF.md`,
   `docs/ARCHITECTURE.md` (module map + the pdfium run-time dependency) and the
   README command list.
@@ -75,6 +102,9 @@ output changes, and `tests/fixtures/port/generate.py --check` is 11/11
   installed `ikat` package directory (passed in by the Python layer in
   P2), `vendor/pdfium/<platform>/` found by walking up from the working
   directory and from `CARGO_MANIFEST_DIR`, then the system library path.
+  *P2 replaced this order with a hardened one — the current directory
+  walk and the release-build manifest path were a DLL-planting hole; see
+  "Hardened pdfium lookup" below.*
 - **`scripts/fetch_pdfium.py`** pins one `bblanchon/pdfium-binaries`
   release (`chromium/8125`, the build `pdfium-render`'s `pdfium_latest`
   bindings target) with the sha256 of each archive for win-x64,

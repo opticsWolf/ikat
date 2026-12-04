@@ -77,7 +77,13 @@ one vector N-up file instead (a PDF page per sheet). `-o FILE` defaults to
 `<pdf dir>/<stem>-overview.<ext>`.
 
 Missing library → `PdfiumNotFound` (exit 1 / `RuntimeError`), message listing
-every place tried: set `IKAT_PDFIUM`, pass `--pdfium`, or fetch it.
+the places actually tried. The lookup is exactly: `--pdfium`, `IKAT_PDFIUM`,
+the executable's directory, the installed package directory, then — debug
+builds only — the checkout's `vendor/pdfium/<platform>/`, and on Linux only
+pdfium's own system search. The current directory is never searched, so a
+downloaded repo's `vendor/pdfium/...` is not loaded. In a source checkout run
+`python scripts/fetch_pdfium.py` and set `IKAT_PDFIUM=vendor/pdfium/<platform>`
+(the wheel-layout alternative: `python scripts/fetch_pdfium.py --dest python/ikat`).
 
 ## Legend keyword
 
