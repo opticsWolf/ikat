@@ -148,8 +148,10 @@ rows (the relation opens the continuation, original style; matrix
 spans split into one strip per piece instead — `&` is illegal in
 `aligned`). Whole-paragraph only: stray `$$`, empty spans, alien
 environments, and unbalanced braces are hard errors.
-Fraction `width` scales TikZ coordinates, not text (no `transform
-shape`): labels stay full-size, so leave air around them.
+Fraction `width` scales the whole picture: the weaver injects
+`[scale=f,transform shape]`, so node boxes and their text shrink with
+the coordinates. Without `transform shape` the boxes keep full size,
+collide and overflow the float — never write `[scale=…]` by hand.
 `[floats]` tuning (fractions, counters, `barrier_sections`,
 `barrier_before_refs`) emits only when non-default.
 `[tables]` owns the fit knobs. The order is fixed, smallest step
@@ -200,8 +202,13 @@ a file that cannot weave cannot be measured.
 `build`/`weave` auto-applies the advisor to inline mermaid
 diagrams: measured geometry fills un-set `span`/`pos`/`width`
 (narrow goes column, tall takes a dedicated page, column
-overflow shrinks above the label-crowding floor). Picture-mode
-(external PDF) figures get an unconditional height cap
+overflow shrinks above the label-crowding floor, and a diagram
+the document declares `wide` keeps the text width once it is
+1.15 × wider than the column). Both readers measure the
+*document's* geometry — the `[layout]` numbers when set, else the
+class/head/`[document] margins` — so a one-column `article` is no
+longer measured against an IEEE column and never gets `figure*`.
+Picture-mode (external PDF) figures get an unconditional height cap
 (`[width=W,height=0.85\textheight,keepaspectratio]`, via
 `[floats] figure_max_height`) — tall PDFs scale instead of
 clipping. Subgraph boxes expand to fit long labels; routing
@@ -225,7 +232,8 @@ showcase paper is byte-identical since 0.13.2 for figures; the
 page count unchanged) and it is pinned again by
 `tests/test_paper.py`.
 
-Policy (`[layout]` knobs, IEEE-ish defaults): short tables and
+Policy (`[layout]` knobs, geometry derived from the document): short
+tables and
 plots pin with `force` ([H] prints at the paragraph); short
 diagrams sit with `here` (fail-soft `[h]`→`[ht]`); tall diagrams
 take a dedicated `page` — non-lead content taller than
@@ -241,12 +249,18 @@ piled three pages at the end until this rule). Column tables
 taller than the text height go `page` too (`[H]` would blast
 through the page bottom). The third and later `wide` floats
 since a section heading earn a spread-the-fences note — page
-tops queue behind each other. `width=` shrinks for column
-overflow only, never for height (coordinates scale, text does
-not: shrinking tall content crowds labels), floored by a crowding
+tops queue behind each other. A diagram the document declares
+`wide` (`[spans] diagram`, or a fence `span=wide`) keeps its span
+as soon as it is 1.15 × wider than the column: it goes `wide`+`top`
+(or `wide`+`page` when too tall for a top) instead of being shrunk
+into one column. `width=` shrinks for column
+overflow only, never for height (a shrunken diagram is still a
+small diagram), floored by a crowding
 floor measured from placed node labels (`NODE_CHAR_CM` 0.21,
 same-rank pairs) and capped at 15% over the fit (flagged when
-capped). A `wide` float declared after `late_wide_lines` (15)
+capped). The emitted `[scale=f,transform shape]` scales node text
+with the coordinates, so a shrunk diagram does not overflow its
+span. A `wide` float declared after `late_wide_lines` (15)
 prose lines earns a move-the-fence note — page-top floats declared
 late strand trailing pages; the engine advises, never reorders.
 A `wide`+`top` float with fewer than `tail_lines` (6) body prose
@@ -257,8 +271,20 @@ half-empty column behind it. Float pages never strand columns.
 Skipped in prose-free manuscripts (B1 stubs carry no discussing
 text, so their pins stay exact).
 External graphics (precompiled diagrams, plot PDFs) keep
-hand attrs: size unknown. Full table: `textheight_cm` 23.0,
-`column_cm` 8.9, `textwidth_cm` 17.8, `caption_cm` 1.0,
+hand attrs: size unknown. Geometry: `column_cm`/`textwidth_cm`/
+`textheight_cm` are derived from the document when the keys are
+absent — `columns`, the class/head (probed with `\the\textwidth` /
+`\the\columnwidth` / `\the\textheight`: `article-1col` 16.51/16.51,
+`article-2col` 17.78/8.71, `article-3col` 18.54/5.95,
+`ieee-conference` the calibrated 17.8/8.9, `acm-sigconf` 17.79/8.48,
+`aps` 17.92/8.65, `elsevier` 13.71/13.71, `springer-llncs`
+12.2/12.2, a template-less `article` 12.65 one-column and
+16.48/8.07 with `twocolumn`), or `[document] margins` for a head
+nothing probed — and an explicit `[layout]` key always wins. In a
+one-column document `column_cm == textwidth_cm` and no `wide`
+float (`figure*`/`table*`) is ever suggested or emitted; the
+diagram shrinks to the fit even below `min_width`. Rest of the
+table: `caption_cm` 1.0,
 `here_max_cm` 7.0 (showcase-calibrated), `page_frac` 0.6,
 `min_width` 0.4, `late_wide_lines` 15, `top_frac` 0.7 (the LaTeX
 `topfraction`/`dbltopfraction` default), `tail_lines` 6.

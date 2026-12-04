@@ -84,7 +84,7 @@ ok: \begin{figure}[t]
 --- [tikz column width=0.54 (scale injected)] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='top', width='0.54')
 ok: \begin{figure}[t]
 \centering
-\begin{tikzpicture}[scale=0.54]
+\begin{tikzpicture}[scale=0.54,transform shape]
 \draw (0,0)--(1,1);
 \end{tikzpicture}
 \caption{Cap.}
@@ -93,7 +93,7 @@ ok: \begin{figure}[t]
 --- [tikz column width=0.5 on a body that already has options] figure_env(body_tex=TIKZ_OPTS, caption='Cap.', label='fig-a', span='column', pos='top', width='0.5')
 ok: \begin{figure}[t]
 \centering
-\begin{tikzpicture}[scale=0.5,>=Stealth]
+\begin{tikzpicture}[scale=0.5,transform shape,>=Stealth]
 \draw (0,0)--(1,1);
 \end{tikzpicture}
 \caption{Cap.}
@@ -120,7 +120,7 @@ ok: \begin{figure}[t]
 --- [tikz captionpos=bottom width=0.8] figure_env(body_tex=TIKZ, caption='Cap.', label='fig-a', span='column', pos='top', width='0.8', captionpos='bottom')
 ok: \begin{figure}[t]
 \centering
-\begin{tikzpicture}[scale=0.8]
+\begin{tikzpicture}[scale=0.8,transform shape]
 \draw (0,0)--(1,1);
 \end{tikzpicture}
 \caption{Cap.}

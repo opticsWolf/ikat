@@ -21,6 +21,7 @@
 //! ```` ```mermaid {span=column} ````.
 
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 /// One/two-column placement of a floated element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -600,17 +601,31 @@ impl Floats {
 /// tail_lines = 6
 /// auto_adapt = true
 /// ```
+///
+/// `column_cm`, `textwidth_cm` and `textheight_cm` are the *effective*
+/// geometry every fit decision measures against — advisor and weaver
+/// alike, one number each. They are derived from the document
+/// (columns, class/head, `[document] margins`) when the keys are
+/// absent; an explicit key always wins over the derivation
+/// (`Config::from_toml` does it, `derive_geometry` below).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LayoutPolicy {
-    /// Usable column height (IEEE two-column page ≈ 23cm).
+    /// Usable column height, derived from the class/head.
     #[serde(default = "layout_textheight")]
     pub textheight_cm: f64,
-    /// Single-column width (IEEE ≈ 3.5in = 8.9cm).
+    /// Single-column width, derived from the class/head. In a
+    /// one-column document this equals `textwidth_cm`.
     #[serde(default = "layout_column")]
     pub column_cm: f64,
-    /// Full text width (IEEE ≈ 7in = 17.8cm).
+    /// Full text width, derived from the class/head.
     #[serde(default = "layout_textwidth")]
     pub textwidth_cm: f64,
+    /// Text columns of the document (`[document] columns`), filled by
+    /// the derivation: a one-column document has no wide span at all
+    /// (`\textwidth == \columnwidth`), so `figure*`/`table*` must
+    /// never be suggested or emitted. Not an input key.
+    #[serde(skip)]
+    pub columns: u8,
     /// Caption allowance added to content height in fit tests.
     #[serde(default = "layout_caption")]
     pub caption_cm: f64,
@@ -621,8 +636,10 @@ pub struct LayoutPolicy {
     /// dedicated-page float even before shrinking is tried.
     #[serde(default = "layout_page_frac")]
     pub page_frac: f64,
-    /// Narrowest `width=` the shrinker may emit (text never scales,
-    /// only coordinates, so below this labels crowd).
+    /// Narrowest `width=` the shrinker may emit. Diagrams scale their
+    /// node text with the coordinates (`transform shape`), so this is
+    /// the legibility floor for the *scaled* text, not a label-crowding
+    /// limit. Below it the diagram takes a wide span (or a page) instead.
     #[serde(default = "layout_min_width")]
     pub min_width: f64,
     /// Tables wider than this multiple of the column go `wide`.
@@ -720,6 +737,7 @@ impl Default for LayoutPolicy {
             textheight_cm: layout_textheight(),
             column_cm: layout_column(),
             textwidth_cm: layout_textwidth(),
+            columns: 2,
             caption_cm: layout_caption(),
             here_max_cm: layout_here_max(),
             page_frac: layout_page_frac(),
@@ -732,6 +750,260 @@ impl Default for LayoutPolicy {
             auto_adapt: layout_auto_adapt(),
         }
     }
+}
+
+/// Effective page geometry, cm: what every fit decision measures
+/// against. Reads the (derived or explicit) numbers off the policy, so
+/// tables and diagrams share one source (`Config::geometry`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Geometry {
+    /// Text columns of the document.
+    pub columns: u8,
+    /// One column.
+    pub column_cm: f64,
+    /// Full measure (`\textwidth`).
+    pub textwidth_cm: f64,
+    /// Full height (`\textheight`).
+    pub textheight_cm: f64,
+}
+
+impl LayoutPolicy {
+    /// The effective geometry this policy measures against.
+    pub fn geometry(&self) -> Geometry {
+        Geometry {
+            columns: self.columns.max(1),
+            column_cm: self.column_cm,
+            textwidth_cm: self.textwidth_cm,
+            textheight_cm: self.textheight_cm,
+        }
+    }
+}
+
+impl Geometry {
+    /// Can this document emit a wide float at all? One column means
+    /// `\textwidth == \columnwidth`: `figure*`/`table*` would span the
+    /// same width as a plain `figure` (and `article` in one-column mode
+    /// only accepts them at a page top), so they are never suggested.
+    pub fn has_wide(&self) -> bool {
+        self.columns > 1 && self.textwidth_cm > self.column_cm + 0.1
+    }
+}
+
+/// Probe-measured geometry of the shipped heads and of the generated
+/// preamble: `(key, columns, textwidth_cm, columnwidth_cm, textheight_cm)`.
+///
+/// Calibration probe (TeX Live, Letter paper), measured *in the body* —
+/// LaTeX sets `\columnwidth=\textwidth` at `\begin{document}`, so a
+/// preamble probe reports the class default instead:
+///
+/// ```text
+/// \typeout{\the\textwidth} \typeout{\the\columnwidth} \typeout{\the\textheight}
+/// ```
+///
+/// | key                  | textwidth      | columnwidth  | textheight     |
+/// |----------------------|----------------|--------------|----------------|
+/// | `article-1col` head  | 469.76pt 16.51 | 469.76 16.51 | 650.43pt 22.86 |
+/// | `article-2col` head  | 505.89pt 17.78 | 247.94  8.71 | 686.56pt 24.13 |
+/// | `article-3col` head  | 527.57pt 18.54 | 169.19  5.95 | 708.25pt 24.89 |
+/// | `arxiv` head         | 360.00pt 12.65 | 360.00 12.65 | 541.40pt 19.03 |
+/// | `ieee-conference`    | 516.00pt 18.14 | 252.00  8.86 | 672.00pt 23.62 |
+/// | `acm-sigconf`        | 506.30pt 17.79 | 241.15  8.48 | 626.00pt 22.00 |
+/// | `aps`                | 510.00pt 17.92 | 246.00  8.65 | 672.00pt 23.62 |
+/// | `elsevier`           | 390.00pt 13.71 | 390.00 13.71 | 548.50pt 19.28 |
+/// | `springer-llncs`     | 347.12pt 12.20 | 347.12 12.20 | 549.14pt 19.30 |
+/// | generated `article`  | 360.00pt 12.65 | 360.00 12.65 | 541.40pt 19.03 |
+/// | generated `article`  | 469.00pt 16.48 | 229.50  8.07 | 541.40pt 19.03 |
+/// |  (`twocolumn`)       |                |              |                |
+/// | generated `IEEEtran` | 516.00pt 18.14 | 252.00  8.86 | 672.00pt 23.62 |
+///
+/// The two IEEEtran two-column rows store the calibrated policy
+/// numbers instead (see the comment on the constant); everything else
+/// is the probe verbatim.
+///
+/// The generated preamble (`ikat build` without a template) sets no
+/// geometry package, so it inherits the class default — a plain
+/// `article` is 12.65cm wide, not the 16.5cm of the `article-1col`
+/// head. `columns` distinguishes the two `article` rows.
+const PROBED_GEOMETRY: &[(&str, u8, f64, f64, f64)] = &[
+    ("article-1col", 1, 16.51, 16.51, 22.86),
+    ("article-2col", 2, 17.78, 8.71, 24.13),
+    ("article-3col", 3, 18.54, 5.95, 24.89),
+    ("arxiv", 1, 12.65, 12.65, 19.03),
+    // The two IEEEtran two-column shapes keep the *calibrated policy*
+    // values (17.8 / 8.9 / 23.0), not the probe numbers: the frozen
+    // IEEEtran track (the showcase paper, `examples/headproof`) is
+    // calibrated against them and they sit inside the estimator's own
+    // 2% headroom of the probe (I-02 is about documents measured
+    // against a page they do not have, not about 0.3cm).
+    ("ieee-conference", 2, 17.80, 8.90, 23.00),
+    ("acm-sigconf", 2, 17.79, 8.48, 22.00),
+    ("aps", 2, 17.92, 8.65, 23.62),
+    ("elsevier", 1, 13.71, 13.71, 19.28),
+    ("springer-llncs", 1, 12.20, 12.20, 19.30),
+    ("article", 1, 12.65, 12.65, 19.03),
+    ("article", 2, 16.48, 8.07, 19.03),
+    ("IEEEtran", 2, 17.80, 8.90, 23.00),
+    ("acmart", 2, 17.79, 8.48, 22.00),
+    ("revtex4-2", 2, 17.92, 8.65, 23.62),
+    ("elsarticle", 1, 13.71, 13.71, 19.28),
+    ("llncs", 1, 12.20, 12.20, 19.30),
+];
+
+/// The `PROBED_GEOMETRY` row for `key` with `columns` columns. A row
+/// measured in a multi-column shape answers a one-column request too:
+/// the wide measure and the height stay, and the one-column rule
+/// (`columnwidth == textwidth`) applies.
+fn probed_geometry(key: &str, columns: u8) -> Option<(f64, f64, f64)> {
+    let exact = PROBED_GEOMETRY
+        .iter()
+        .find(|(k, c, ..)| *k == key && *c == columns.max(1));
+    let row = exact.or_else(|| {
+        if columns <= 1 {
+            PROBED_GEOMETRY.iter().find(|(k, ..)| *k == key)
+        } else {
+            None
+        }
+    })?;
+    let (_, _, textwidth, column, textheight) = *row;
+    if columns <= 1 {
+        // One-column modes set \columnwidth=\textwidth.
+        Some((textwidth, textwidth, textheight))
+    } else {
+        Some((textwidth, column, textheight))
+    }
+}
+
+/// Paper size the margin estimate assumes (Letter, 8.5x11in).
+const PAPER_W_CM: f64 = 21.59;
+const PAPER_H_CM: f64 = 27.94;
+/// `\columnsep` of the `article` family (10pt), for an unknown class.
+const ASSUMED_COLUMNSEP_CM: f64 = 0.35;
+
+/// `[document] margins` in cm: a bare number is cm, a TeX dimension
+/// (`0.75in`, `2cm`, `54pt`, `6pc`) is converted. `None` when the
+/// string is not a dimension.
+pub fn margins_cm(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    let digits: String = s.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    if digits.is_empty() {
+        return None;
+    }
+    let value: f64 = digits.parse().ok()?;
+    let unit = s[digits.len()..].trim();
+    let cm = match unit {
+        "" | "cm" => value,
+        "mm" => value / 10.0,
+        "in" => value * 2.54,
+        "pt" => value * 2.54 / 72.27,
+        "bp" => value * 2.54 / 72.0,
+        "pc" => value * 12.0 * 2.54 / 72.27,
+        _ => return None,
+    };
+    if cm > 0.0 {
+        Some(cm)
+    } else {
+        None
+    }
+}
+
+impl Config {
+    pub fn from_toml(src: &str) -> Result<Self, String> {
+        let mut cfg: Config = toml::from_str(src).map_err(|e| format!("ikat.toml: {e}"))?;
+        cfg.derive_geometry(src);
+        Ok(cfg)
+    }
+
+    /// The effective geometry every fit decision measures against.
+    pub fn geometry(&self) -> Geometry {
+        self.layout.geometry()
+    }
+
+    /// Fill the `[layout]` geometry from the document (I-02): the
+    /// class/template owns the text width, not the IEEE calibration.
+    /// An explicit `[layout]` key always wins (principle 2).
+    fn derive_geometry(&mut self, toml_src: &str) {
+        let columns = self.document.columns.max(1);
+        self.layout.columns = columns;
+        let explicit = explicit_geometry_keys(toml_src);
+        let derived = self
+            .probed_key()
+            .and_then(|key| probed_geometry(&key, columns))
+            .or_else(|| self.margin_estimate(columns));
+        let Some((textwidth, column, textheight)) = derived else {
+            // Unknown head and no usable margins: keep the calibrated
+            // defaults rather than guess (a float that works today
+            // stays untouched).
+            return;
+        };
+        // One column: `\textwidth == \columnwidth`, no wide span.
+        let column = if columns <= 1 { textwidth } else { column };
+        if !explicit.0 {
+            self.layout.column_cm = round2(column);
+        }
+        if !explicit.1 {
+            self.layout.textwidth_cm = round2(textwidth);
+        }
+        if !explicit.2 {
+            self.layout.textheight_cm = round2(textheight);
+        }
+    }
+
+    /// The `PROBED_GEOMETRY` key that describes the emitted preamble:
+    /// the template head's name when one is set (`article-1col`,
+    /// `ieee-conference`, ...), else the document class (the generated
+    /// preamble is `\documentclass[opts]{class}` and adds no geometry).
+    fn probed_key(&self) -> Option<String> {
+        if !self.template.preamble_file.is_empty() {
+            let stem = Path::new(&self.template.preamble_file)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())?;
+            let name = stem.strip_suffix("-head").unwrap_or(&stem).to_string();
+            if PROBED_GEOMETRY.iter().any(|(k, ..)| *k == name) {
+                return Some(name);
+            }
+        }
+        // A head library or a skeleton we did not probe still sets its
+        // geometry through the class (`\documentclass` is the page).
+        Some(self.document.class.clone())
+    }
+
+    /// Fallback for a head we did not probe: Letter paper minus the
+    /// `[document] margins` (`[template] preamble_file` libraries that
+    /// use `{{{margins}}}`). `None` when the margins do not parse.
+    fn margin_estimate(&self, columns: u8) -> Option<(f64, f64, f64)> {
+        let m = margins_cm(&self.document.margins)?;
+        let textwidth = PAPER_W_CM - 2.0 * m;
+        let textheight = PAPER_H_CM - 2.0 * m;
+        if textwidth < 5.0 {
+            return None;
+        }
+        let column = if columns <= 1 {
+            textwidth
+        } else {
+            (textwidth - ASSUMED_COLUMNSEP_CM * (columns as f64 - 1.0)) / columns as f64
+        };
+        Some((textwidth, column, textheight))
+    }
+}
+
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+/// Which `[layout]` geometry keys the TOML set explicitly, as
+/// `(column_cm, textwidth_cm, textheight_cm)`.
+fn explicit_geometry_keys(toml_src: &str) -> (bool, bool, bool) {
+    let Ok(value) = toml::from_str::<toml::Value>(toml_src) else {
+        return (false, false, false);
+    };
+    let Some(layout) = value.get("layout").and_then(|v| v.as_table()) else {
+        return (false, false, false);
+    };
+    (
+        layout.contains_key("column_cm"),
+        layout.contains_key("textwidth_cm"),
+        layout.contains_key("textheight_cm"),
+    )
 }
 
 /// `[tables]` policy: how far a table may go to fit.
@@ -813,12 +1085,6 @@ pub struct Config {
     pub template: Template,
     #[serde(default)]
     pub layout: LayoutPolicy,
-}
-
-impl Config {
-    pub fn from_toml(src: &str) -> Result<Self, String> {
-        toml::from_str(src).map_err(|e| format!("ikat.toml: {e}"))
-    }
 }
 
 #[cfg(test)]
@@ -981,5 +1247,93 @@ mod tests {
     #[test]
     fn bad_toml_is_an_error_string() {
         assert!(Config::from_toml("[spans\ndiagram = 42\n").is_err());
+    }
+
+    #[test]
+    fn geometry_derives_from_the_document() {
+        // A one-column `article` without a template head: the generated
+        // preamble sets no geometry package, so the class default
+        // (360pt = 12.65cm) is the page the weaver actually gets — not
+        // the 8.9cm IEEE column (I-02).
+        let cfg = Config::from_toml("[document]\nclass = \"article\"\ncolumns = 1\n").unwrap();
+        let g = cfg.geometry();
+        assert_eq!(g.columns, 1);
+        assert_eq!((g.column_cm, g.textwidth_cm, g.textheight_cm), (12.65, 12.65, 19.03));
+        assert!(!g.has_wide(), "one column: figure* spans nothing extra");
+        // `twocolumn` article: 16.48cm text, 8.07cm columns.
+        let g = Config::from_toml(
+            "[document]\nclass = \"article\"\nclass_options = [\"twocolumn\"]\ncolumns = 2\n",
+        )
+        .unwrap()
+        .geometry();
+        assert_eq!((g.column_cm, g.textwidth_cm, g.textheight_cm), (8.07, 16.48, 19.03));
+        assert!(g.has_wide());
+    }
+
+    #[test]
+    fn explicit_layout_keys_beat_the_derivation() {
+        let cfg = Config::from_toml(
+            "[document]\nclass = \"article\"\ncolumns = 1\n[layout]\ncolumn_cm = 9.0\ntextwidth_cm = 18.0\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.layout.column_cm, 9.0, "explicit key wins");
+        assert_eq!(cfg.layout.textwidth_cm, 18.0);
+        assert_eq!(cfg.layout.textheight_cm, 19.03, "underived key still derives");
+    }
+
+    #[test]
+    fn geometry_derives_from_the_template_head() {
+        // A head owns the geometry: `article-1col` sets `margin=1in`.
+        let cfg = Config::from_toml(
+            "[document]\nclass = \"article\"\ncolumns = 1\n[template]\npreamble_file = \"article-1col-head.tex\"\n",
+        )
+        .unwrap();
+        assert_eq!((cfg.layout.column_cm, cfg.layout.textwidth_cm), (16.51, 16.51));
+        assert_eq!(cfg.layout.textheight_cm, 22.86);
+        // Three multicol columns: 5.95cm each in an 18.54cm measure.
+        let cfg = Config::from_toml(
+            "[document]\nclass = \"article\"\ncolumns = 3\n[template]\npreamble_file = \"article-3col-head.tex\"\n",
+        )
+        .unwrap();
+        assert_eq!((cfg.layout.column_cm, cfg.layout.textwidth_cm), (5.95, 18.54));
+        assert!(cfg.geometry().has_wide());
+        // The default document is the IEEEtran conference shape: the
+        // calibrated policy values, unchanged (see `PROBED_GEOMETRY`).
+        let g = Config::from_toml("").unwrap().geometry();
+        assert_eq!((g.columns, g.column_cm, g.textwidth_cm, g.textheight_cm), (2, 8.9, 17.8, 23.0));
+    }
+
+    #[test]
+    fn geometry_falls_back_to_the_margins() {
+        // A head we did not probe: Letter paper minus `[document] margins`.
+        let cfg = Config::from_toml(
+            "[document]\nclass = \"report\"\ncolumns = 1\nmargins = \"1in\"\n",
+        )
+        .unwrap();
+        assert_eq!((cfg.layout.column_cm, cfg.layout.textwidth_cm), (16.51, 16.51));
+        assert_eq!(cfg.layout.textheight_cm, 22.86);
+        // Unparseable margins keep the calibrated IEEE defaults.
+        let cfg = Config::from_toml("[document]\nclass = \"report\"\nmargins = \"wide\"\n").unwrap();
+        assert_eq!((cfg.layout.column_cm, cfg.layout.textwidth_cm), (8.9, 17.8));
+    }
+
+    #[test]
+    fn margins_parse_tex_dimensions() {
+        let close = |a: Option<f64>, b: f64| (a.unwrap() - b).abs() < 1e-6;
+        assert!(close(margins_cm("0.75in"), 1.905));
+        assert!(close(margins_cm("2cm"), 2.0));
+        assert!(close(margins_cm("25.4mm"), 2.54));
+        assert!(close(margins_cm("1.5"), 1.5), "bare number is cm");
+        assert!(close(margins_cm("72.27pt"), 2.54));
+        assert!(close(margins_cm("6pc"), 72.0 * 2.54 / 72.27), "6pc = 72pt");
+        assert_eq!(margins_cm("wide"), None);
+        assert_eq!(margins_cm(""), None);
+    }
+
+    #[test]
+    fn geometry_columns_never_below_one() {
+        let cfg = Config::from_toml("[document]\nclass = \"article\"\ncolumns = 0\n").unwrap();
+        assert_eq!(cfg.geometry().columns, 1);
+        assert!(!cfg.geometry().has_wide());
     }
 }

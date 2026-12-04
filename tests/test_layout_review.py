@@ -173,7 +173,6 @@ def test_i01_long_labels_wrap_onto_lines():
 
 # --- L2: geometry and diagram placement ------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="I-02: 1-column layout measures an 8.9cm column")
 def test_i02_one_column_measures_the_text_width(tmp_path, capsys):
     report = layout_report(tmp_path, "one", capsys)
     assert "8.9cm column" not in report
@@ -184,7 +183,6 @@ def test_i02_one_column_measures_the_text_width(tmp_path, capsys):
 
 
 @needs_tex
-@pytest.mark.xfail(strict=True, reason="I-01b: scaled TikZ overflows (text not scaled)")
 @pytest.mark.parametrize("mode", ["one", "two"])
 def test_i01_diagram_fits_its_span(tmp_path, mode):
     code, out = build(tmp_path, mode, pdf=True)
