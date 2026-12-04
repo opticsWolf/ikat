@@ -7,6 +7,46 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
+## Unreleased — P2: render surface
+
+Stage P2 of `docs/PLAN-RENDER.md`: the two verbs, the Python functions and the
+packaging around them. No `.tex`/Markdown output changes, no error-text
+changes, version stays 0.20.0, and `tests/fixtures/port/generate.py --check` is
+11/11 `ok` with `cli_help.txt`'s only diff the two new subcommands.
+
+- **`ikat render PAPER.pdf` / `ikat overview PAPER.pdf`** in `src/cli.rs`,
+  behind `#[cfg(feature = "render")]`: the plan's §2 options and defaults
+  (`--pages`, `--format`, `--dpi`/`--width` as a clap conflict, `--quality`,
+  `-o/--out`, `--pdfium`; overview adds `--per-sheet`, `--cols`,
+  `--tile-width`, `--gap`, `--background` and `--format pdf`). One written
+  path per line on stdout; exit 1 for the `ValueError` / `FileNotFoundError`
+  / `PdfiumNotFound` classes (the first printed bare, the others under the
+  verb's name, like the other verbs).
+- **Python**: `_core.render_pages`, `_core.render_overview` and
+  `_core.parse_page_spec` (python + render features) return `pathlib.Path`
+  lists and ints; `python/ikat/render.py` carries the documented signatures and
+  passes the installed package directory as the extra pdfium search directory;
+  `render_pages`, `render_overview`, `parse_page_spec` and `PdfiumNotFound` are
+  re-exported from `ikat` and added to `__all__` (`tests/test_public_api.py`
+  pins them next to the pre-port list). pdfium binds once per process, which
+  the docstrings say.
+- **Packaging**: `pyproject.toml` builds the wheel with `python`, `cli` and
+  `render`; the release binary lane builds `cli,mcp,render`. Each wheel job
+  fetches its platform's pdfium into `python/ikat/` before `maturin build`, so
+  the wheel carries the library and `pdfium-LICENSE` next to `_core`; each
+  binary job puts both next to `ikat(.exe)` in the uploaded archive, and both
+  jobs smoke-test a real render. `scripts/fetch_pdfium.py` names the licence
+  `pdfium-LICENSE` (one unambiguous name in the package).
+- **Tests**: CLI parsing/wording tests for both verbs, `tests/cli_binary.rs`
+  runs the built binary on the three-page fixture (`render` file names and
+  count, `overview --per-sheet 2` sheets, `overview --format pdf`), and
+  `tests/test_render.py` pins the Python contract including the error classes
+  in subprocesses (the binding is process-global). The render tests now clean
+  their `%TEMP%` trees up through a `Drop` guard, a P1 leftover.
+- **Docs**: `ikat-cli`/`ikat-api` SKILL.md packs, `docs/QUICKREF.md`,
+  `docs/ARCHITECTURE.md` (module map + the pdfium run-time dependency) and the
+  README command list.
+
 ## Unreleased — P1: render core
 
 Stage P1 of `docs/PLAN-RENDER.md`: the pdfium-backed core behind the

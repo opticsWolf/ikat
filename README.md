@@ -72,7 +72,12 @@ pip install "ikat[mcp]"     # + the stdio MCP server extra
 The wheel is self-sufficient for everything that does not render
 PDF: weaving to LaTeX on stdout (`ikat weave`), mermaid/TikZ and
 pgfplots emission, layout suggestions, package checks, templates,
-skeletons, and the skills installer. PDF output additionally needs
+skeletons, and the skills installer. Exporting pages out of an
+existing PDF (`ikat render`, `ikat overview`) needs a TeX install
+neither: the wheel bundles pdfium (~5 MB) and the release binaries
+ship it next to `ikat`; in a source checkout run
+`python scripts/fetch_pdfium.py` once (or point `IKAT_PDFIUM` / `--pdfium`
+at a library). PDF output additionally needs
 a TeX distribution with `pdflatex` on PATH —
 [TinyTeX](https://yihui.org/tinytex) is the lightweight default;
 skip the classic toolchain entirely with `--engine texres` (a
@@ -170,6 +175,8 @@ ikat skeletons | ikat skeleton skeleton-plain
 printf 'graph TD\na[x]-->b[y]\n' | ikat flowchart -
 echo '{"title":"t",...}' | ikat barchart - [--legend top-left]
 ikat standalone fig.md --out fig.pdf   # one mermaid|chart fence → PDF
+ikat render paper.pdf [--pages 1,3-5] [--format png|webp|jpg] [--dpi N] [-o DIR]
+ikat overview paper.pdf [--pages SPEC] [--per-sheet N] [--format png|webp|jpg|pdf] [-o FILE]
 ikat layout doc.md --toml ikat.toml [--apply]  # suggest span/pos/width, no TeX
 ikat skills install [--dest DIR…] [--force]    # bundle the agent skills
 ikat help [--json] [COMMAND]           # command list / flags / registry JSON
@@ -199,6 +206,8 @@ python -m ikat.mcp_server
 | bar chart | `barchart_to_tikz` / `load_preset` | `ikat barchart` (JSON or `--preset`, `--legend`) | `barchart_to_tikz` (`preset_json=`) |
 | line plot | `lineplot_to_tikz` / `load_preset` | `ikat lineplot` (JSON or `--preset`, `--legend`) | `lineplot_to_tikz` (`preset_json=`) |
 | standalone | `compile_standalone` / `wrap_standalone` / `fence_to_tikz` | `ikat standalone` | `standalone_figure` (.tex only) |
+| PDF pages → images | `render_pages(pdf, ...)` / `parse_page_spec(spec, n)` | `ikat render` | — (file output is CLI/API only, like `compile_pdf`) |
+| PDF pages → sheets | `render_overview(pdf, ...)` (`fmt="pdf"` = vector N-up) | `ikat overview` | — |
 | auto-layout | `suggest_layout` / `apply_layout` / `layout_report` | `ikat layout [--apply]` | `suggest_layout` (advisory; plots report-only); weaver auto-adapts inline diagrams since 0.13.2 and table fit (column / multi-column span / landscape page / split) since 0.13.7, fixes report on stderr; the showcase's float shapes stay untouched |
 | check packages | `check_tex_env` | `ikat check` | `check_tex_packages` |
 | install packages | `ensure_tex_packages` | `ikat check --install` | `ensure_tex_packages` |

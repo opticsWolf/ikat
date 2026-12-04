@@ -28,6 +28,9 @@ first: `VIRTUAL_ENV=$PWD/.venv maturin develop`.
 | Sequence diagram → tikzpicture | `flowchart_to_tikz("sequenceDiagram\n...")` — same entry point, header dispatch; `participant`/`actor`, `->>` solid, `-->>` dashed, `alt`/`else`/`opt`/`end` (strict subset: `loop`/`par`/`Note`/self-msgs error) |
 | State diagram → tikzpicture | `flowchart_to_tikz("stateDiagram-v2\n...")` — `[*]` markers, `A --> B [: label]`, `state "Label" as Name`, one composite level (nesting errors) |
 | Standalone figure | `compile_standalone(tikz_src, workdir, engine=)` → PDF `Path`; `wrap_standalone(tikz)` → `fig.tex` source; `fence_to_tikz(lang, body)` for `mermaid`\|`chart` fences |
+| PDF pages → images | `render_pages(pdf, out_dir=None, pages=None, fmt="png", dpi=150, width=None, quality=90, pdfium=None)` → `[Path]` (`<stem>-p<NN>.<ext>`, `fmt` png/webp/jpg) |
+| PDF pages → overview | `render_overview(pdf, out=None, pages=None, per_sheet=None, cols=None, fmt="png", tile_width=400, gap=16, background="white", quality=90, pdfium=None)` → `[Path]`, one per sheet (`fmt="pdf"` = one vector N-up file) |
+| Page spec | `parse_page_spec(spec, page_count)` → 1-based ints in the order given (`"1,3-5"`, `"8-"`, `"all"`); `pages=` above also takes a list of ints. pdfium binds once per process (the first library found wins); a missing library raises `PdfiumNotFound`, a missing PDF `FileNotFoundError` |
 | Compile | `compile_pdf(workdir, main, ensure_packages=False, engine="pdflatex"\|"tectonic")`; raises `CompileError` with the log tail |
 | TeX env | `check_tex_env(tex)` report / `ensure_tex_packages(tex)` install+re-probe |
 | Templates | `list_templates()`, `template_path(name)`, `template_preset(name)`, `list_skeletons()` |

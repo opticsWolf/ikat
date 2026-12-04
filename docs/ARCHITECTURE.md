@@ -509,6 +509,32 @@ applied to a showcase copy, the engine reproduces the hand layout
 (8pp, identical distribution, 0 overfull — Fig 2 `0.57` vs hand
 `0.58`, Table 3 `force` vs hand `barrier`).
 
+### 3.7 `render.rs` — PDF pages to images and overview sheets (P2, behind the `render` feature)
+
+The only module that touches a PDF from the outside: `render_pages` writes one
+image per selected page (`<stem>-p<NN>.<ext>`, png/webp/jpg) and
+`render_overview` tiles the selection onto sheets — raster
+png/webp/jpg with a gap, a background and equal sheet sizes, or one vector
+N-up PDF with a sheet per PDF page (`FPDF_ImportNPagesToOne`). The shared
+`--pages` grammar (`parse_page_spec`: `N`, `N-M`, `N-`, `-M`, `all`, order and
+duplicates kept) is pure and compiled without the feature, as are the option
+types and the lookup order, so a plain `cargo test` covers the grammar and only
+the rendering tests need a library. `src/cli.rs` (`ikat render`,
+`ikat overview`) and `src/lib.rs` (`render_pages`, `render_overview`,
+`parse_page_spec`) are thin callers: options in, written paths out.
+
+pdfium is a **run-time** dependency, not a build one: `pdfium-render` ships
+pre-generated bindings and `dlopen`s the library, so nothing C/C++ is needed to
+compile and `cargo test` builds without it. The lookup order is the plan's
+(explicit path, `IKAT_PDFIUM`, the executable's directory, the installed `ikat`
+package directory, `vendor/pdfium/<platform>/` in a source checkout, then the
+system path) and it **binds once per process** — the first call's library wins,
+which is why `PdfiumNotFound` arrives as a `RuntimeError` subclass with every
+place tried in its message. `scripts/fetch_pdfium.py` pins one
+`bblanchon/pdfium-binaries` release with per-archive sha256; wheels carry the
+library and `pdfium-LICENSE` inside `python/ikat/`, release archives carry them
+next to `ikat(.exe)`.
+
 ## 4. The Python layer (`python/ikat/`) — a binding
 
 1,002 lines (from 2,611 at the 0.13.7 basis), and none of them decide
@@ -536,6 +562,10 @@ renames the surface is an API break, not a port.
   object or a dict while the core takes spec JSON.
 - `registry.py`: the `ToolSpec`/`ToolParam` view of
   `_core.registry_json()` and one factory for the 15 tool callables.
+- `render.py`: the two render signatures of `docs/PLAN-RENDER.md` §2 plus
+  `parse_page_spec`, and the one thing Python knows that the core cannot:
+  `Path(__file__).parent`, the installed package directory where a wheel keeps
+  its bundled pdfium (§3.7). `PdfiumNotFound` is `_core`'s object, re-exported.
 - `cli.py`: the console-script shim (§4.3).
 - `mcp_server.py`: the FastMCP transport glue (§4.3).
 - `skills/__init__.py`: `InstallResult`, `default_destinations`, the

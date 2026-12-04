@@ -1,11 +1,11 @@
 === ikat --help
 usage: ikat [-h]
-            {build,weave,layout,check,templates,template,flowchart,barchart,lineplot,standalone,skeletons,skeleton,skills,version,help} ...
+            {build,weave,layout,check,templates,template,flowchart,barchart,lineplot,standalone,render,overview,skeletons,skeleton,skills,version,help} ...
 
 Weave Markdown into camera-ready LaTeX.
 
 positional arguments:
-  {build,weave,layout,check,templates,template,flowchart,barchart,lineplot,standalone,skeletons,skeleton,skills,version,help}
+  {build,weave,layout,check,templates,template,flowchart,barchart,lineplot,standalone,render,overview,skeletons,skeleton,skills,version,help}
     build               md -> .tex -> .pdf in one go
     weave               md -> .tex on stdout (no TeX needed)
     layout              measure floats, suggest span/pos/width (no TeX needed)
@@ -21,6 +21,8 @@ positional arguments:
                         title, xlabel, ylabel, xs, names, yss, errs; optional
                         legend, width)
     standalone          one mermaid/chart fence -> figure PDF
+    render              PDF pages -> one image file per page
+    overview            PDF pages -> overview sheets (N-up)
     skeletons           list shipped skeleton documents
     skeleton            print a shipped skeleton document
     skills              Bundled agent skill packs (list/show/install)
@@ -171,6 +173,50 @@ options:
   -h, --help       show this help message and exit
   --out OUT        PDF path (default fig.pdf)
   --engine ENGINE  pdflatex (default), tectonic, or texres
+
+=== ikat render --help
+usage: ikat render [-h] [--pages SPEC] [--format FMT] [--dpi N] [--width PX]
+                   [--quality N] [--out DIR] [--pdfium PATH]
+                   pdf
+
+positional arguments:
+  pdf            PDF file to export pages from
+
+options:
+  -h, --help     show this help message and exit
+  --pages SPEC   pages to export: N, N-M, N-, -M or all (default: all)
+  --format FMT   png (default), webp (lossless) or jpg (lossy, --quality)
+  --dpi N        raster resolution in dots per inch (default: 150)
+  --width PX     fixed pixel width instead of --dpi (height keeps the aspect)
+  --quality N    jpg quality, 1-100
+  --out DIR      output directory (default: <pdf dir>/<stem>-pages/)
+  --pdfium PATH  pdfium library file or its directory
+
+=== ikat overview --help
+usage: ikat overview [-h] [--pages SPEC] [--per-sheet N] [--cols C]
+                     [--format FMT] [--tile-width PX] [--gap PX]
+                     [--background COLOR] [--quality N] [--out FILE]
+                     [--pdfium PATH]
+                     pdf
+
+positional arguments:
+  pdf                 PDF file to place pages from
+
+options:
+  -h, --help          show this help message and exit
+  --pages SPEC        pages to place, in this order: N, N-M, N-, -M or all
+                      (default: all)
+  --per-sheet N       pages per overview sheet (default: every selected page)
+  --cols C            columns per sheet (default: ceil(sqrt(pages per sheet)))
+  --format FMT        png (default), webp, jpg, or pdf for a vector N-up sheet
+  --tile-width PX     width of one page tile, in pixels
+  --gap PX            gap between tiles and around the border, in pixels (pt
+                      for pdf)
+  --background COLOR  white (default), transparent (png/webp) or #rrggbb
+  --quality N         jpg quality, 1-100
+  --out FILE          output file (default: <pdf dir>/<stem>-overview.<ext>;
+                      several sheets get -01, -02, …)
+  --pdfium PATH       pdfium library file or its directory
 
 === ikat skeletons --help
 usage: ikat skeletons [-h] [--template-dir DIR]

@@ -3,7 +3,7 @@ name: ikat-cli
 description: >
   ikat Markdown→LaTeX/PDF pipeline via its `ikat` console script
   (build, weave, layout, check, templates/template, skeletons/skeleton,
-  flowchart, barchart, lineplot, standalone, version). Use when the task needs to
+  flowchart, barchart, lineplot, standalone, render/overview, version). Use when the task needs to
   weave or compile documents, check TeX packages, or emit TikZ/pgfplots
   from the shell with no Python written. For in-process work use the
   ikat-api skill; when an MCP server is wired use the ikat-mcp skill.
@@ -33,6 +33,12 @@ echo '{...}' | ikat lineplot - [--legend WORD] [--width W]
 ikat barchart --preset fig.json [--legend WORD] [--width W]  # preset file (or - for stdin)
 ikat lineplot --preset fig.json [--legend WORD] [--width W]
 ikat standalone FIG.md --out fig.pdf [--engine ...]        # one mermaid|chart fence → PDF
+ikat render PAPER.pdf [--pages SPEC] [--format png|webp|jpg] [--dpi N]
+     [--width PX] [--quality N] [--out DIR] [--pdfium PATH]   # one image per page
+ikat overview PAPER.pdf [--pages SPEC] [--per-sheet N] [--cols C]
+     [--format png|webp|jpg|pdf] [--tile-width PX] [--gap PX]
+     [--background white|transparent|#rrggbb] [--quality N] [--out FILE]
+     [--pdfium PATH]                        # pages tiled onto overview sheets
 ikat layout DOC.md [--toml T] [--spec S.json] [--json] [--apply]  # suggest span/pos/width, no TeX
 # build/weave auto-adapt figure geometry (span/pos/width from measured size, picture height cap); each fix reports on stderr ([layout] auto_adapt=false disables)
 # tables too tall for the page step down in size, promote to table*, or split across page-sized floats (header repeated, number continued) — every decision printed on stderr; tables that fit are untouched
@@ -63,6 +69,18 @@ ikat version
   `FILE` + `--preset` together is an error naming both;
   `--legend` overrides the preset's `legend` key.
 - `check` covers float packages too (`placeins/float/dblfloatfix`).
+- `render` and `overview` export PDF pages with pdfium (a run-time
+  library, bundled in the wheel and next to the release binary):
+  `render` writes one image per page as `<stem>-p<NN>.<ext>` and prints
+  one written path per line; `overview` tiles the selection onto sheets
+  (`--per-sheet N` splits them, `-01`, `-02`, …; `--format pdf` makes one
+  vector N-up file instead). `--pages` is 1-based and shared by both:
+  `1`, `1,3-5`, `8-`, `-3`, `all` (the default), duplicates rendered
+  twice. `--dpi` (default 150) and `--width` are mutually exclusive,
+  `--format webp` is lossless, `--quality` applies to jpg only. Not
+  found → `PdfiumNotFound` (exit 1) naming every place tried: set
+  `IKAT_PDFIUM`, pass `--pdfium`, or run `python scripts/fetch_pdfium.py`
+  in a source checkout.
 - Subset issues never fail the weave: lists, unicode fallbacks, figures, footnotes, and captionless tables render with notes on stderr (same channel as the auto-adapt fixes).
 - `skills` manages the bundled agent skill packs: `list` shows names
   and triggers, `show NAME` prints the SKILL.md verbatim, `install`
