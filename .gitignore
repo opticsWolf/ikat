@@ -27,6 +27,13 @@ examples/standalone/out/
 
 # Fetched pdfium libraries (scripts/fetch_pdfium.py, one per platform)
 vendor/
+# The same library fetched into the package so a wheel can ship it
+# (`scripts/fetch_pdfium.py --dest python/ikat`): a release-time input,
+# never committed. The release jobs also drop pdfium's licence here.
+python/ikat/pdfium.dll
+python/ikat/libpdfium.so
+python/ikat/libpdfium.dylib
+python/ikat/pdfium-LICENSE
 
 # Another agent/design round scratch space (impeccable) — not part of ikat
 PRODUCT.md

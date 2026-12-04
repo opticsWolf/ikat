@@ -26,9 +26,24 @@ python-source = "python"
 module-name = "ikat._core"
 # PyO3 is optional since R0 (crate-type cdylib+rlib); the wheel and
 # `maturin develop` build the `python` feature explicitly, plus `cli`
-# since stage R4: `_core.cli_main` is the same `cli::run` the native
-# binary calls.
-features = ["python", "cli"]
+# since stage R4 (`_core.cli_main` is the same `cli::run` the native
+# binary calls) and `render` since stage P2 of docs/PLAN-RENDER.md, so
+# the wheel carries `ikat render` / `ikat overview` and the Python API.
+# pdfium is a run-time dependency: the release jobs fetch their platform's
+# library into python/ikat/ before building, and the lookup finds it there.
+features = ["python", "cli", "render"]
+# pdfium ships inside the wheel so `ikat render` works with no IKAT_PDFIUM: the
+# release jobs fetch the platform's library into python/ikat/ before building,
+# and these put it next to `_core`. maturin copies only `.py` files from
+# python-source, so the library and its licence are named here; a name that
+# does not exist on the platform being built matches nothing and is skipped.
+# All four are gitignored — a wheel build is the only thing that fills them.
+include = [
+  { path = "python/ikat/pdfium.dll", format = ["wheel"] },
+  { path = "python/ikat/libpdfium.so", format = ["wheel"] },
+  { path = "python/ikat/libpdfium.dylib", format = ["wheel"] },
+  { path = "python/ikat/pdfium-LICENSE", format = ["wheel"] },
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
