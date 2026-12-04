@@ -60,7 +60,10 @@ def test_jats_shaped_manuscript_weaves_with_notes():
     assert "1. R Core Team" in body
     assert "``platforms''" in body
     assert "5-3" in body
-    assert "Table 1" in body
+    # A captionless table keeps its number, but the number is LaTeX's
+    # own: `\caption{Table 1}` printed "Table 1: Table 1" (N-4).
+    assert "\\caption{}" in body
+    assert "Table 1" not in body
     assert "[{\\#}]" in body and "[ ]" in body
     assert "Fig 1: core technologies" in body
     assert "H$_{2}$O" in body
@@ -71,6 +74,7 @@ def test_jats_shaped_manuscript_weaves_with_notes():
     assert "rendered as paragraphs" in text
     assert "unicode fallbacks" in text
     assert "automatic caption" in text
+    assert "Table 1" in text, "the note still names the number LaTeX prints"
     assert "figures:" in text
     assert "footnotes: 1" in text
     assert "html:" in text

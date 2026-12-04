@@ -34,7 +34,7 @@ first: `VIRTUAL_ENV=$PWD/.venv maturin develop`.
 | Compile | `compile_pdf(workdir, main, ensure_packages=False, engine="pdflatex"\|"tectonic")`; raises `CompileError` with the log tail |
 | TeX env | `check_tex_env(tex)` report / `ensure_tex_packages(tex)` install+re-probe |
 | Templates | `list_templates()`, `template_path(name)`, `template_preset(name)`, `list_skeletons()` |
-| Bib keys | `bib_keys(bib_src)` — derive the cited-key set, never freeze it |
+| Bib keys | `bib_keys(bib_src)` — derive the cited-key set, never freeze it. The manuscript cites with an inline code span in brackets: ``[`k1`]`` → `\cite{k1}`, ``[`a`, `b`]`` → `\cite{a,b}`; a key outside `spec.bib_keys` stays literal text. `bib_name` is the `\bibliography{}` argument (the `.bib` basename, not a path); the file itself has to sit next to the `.tex` for `bibtex` |
 | Agent-tool registry | `from ikat.registry import TOOL_REGISTRY, execute_tool, llm_tool_definitions` — all 14 MCP tools as data (params with defaults/enums, annotation flags). `execute_tool(name, arguments)` dispatches with no MCP installed; `llm_tool_definitions()` feeds OpenAI-style function calling; both generated from the same specs the MCP server renders |
 | Auto-layout (M7.1) | `suggest_layout(md_text, toml_src="", spec=None)` → list of `{index kind key line est_w_cm est_h_cm span pos width action reason}`; `apply_layout(md, suggs)` → `(new_md, n_changed)` rewrites diagram/table attrs; `layout_report(suggs)` → human lines. Advisory: plots are report-only (caller owns `plot_attrs`); pictures/external PDFs keep hand attrs; weaver auto-applies span/pos/width to inline diagrams since 0.13.2 and fits tables since 0.13.6 (size, `table*`, or split) — applied fixes land in `BuildResult.notes` |
 

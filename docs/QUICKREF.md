@@ -1,6 +1,6 @@
 # ikat — Quick Reference
 
-**v0.13.6 · md → tex/pdf pipeline, Rust core + thin Python**
+**v0.21.0 · md → tex/pdf pipeline, Rust core + thin Python**
 
 ## Showcase paper
 
@@ -268,7 +268,9 @@ pieces degrade with notes, never silently): line-starting
 `[label]: ...` reference definitions drop with a note (write links
 inline); bullet/ordered lists (`- `, `* `, `+ `, `1. `, `1) `) render
 as paragraphs with one note per run (bullets strip, numbers stay);
-captionless tables take an automatic `Table N` with a note; remote
+captionless tables take an automatic `Table N` with a note — the
+number is LaTeX's own (`\caption{}` under the float's label, so the
+caption never repeats it); remote
 `![alt](url)` figures render as alt-text, alt-less images drop, all
 tallied into one figures note; local `![alt](path)` embeds as a
 real float when host-verified (exists, PDF/PNG/JPG, single-page or
@@ -342,6 +344,29 @@ errors, head-file lines for template/skeleton errors, no line
 part for data errors (ragged JSON series etc. — the echo
 carries shapes/values). String-API errors keep the Rust
 rendering (` --> line N`) verbatim.
+
+## Citations
+
+A citation in the Markdown is an inline code span inside brackets:
+
+| Markdown | `.tex` |
+|---|---|
+| ``[`k1`]`` | `\cite{k1}` |
+| ``[`a`, `b`]`` | `\cite{a,b}` |
+
+The key (not the path, not the entry title) is what goes into
+`\cite`, and the key set comes from the `.bib`: `--bib refs.bib`
+reads it, and any bracket key outside that set stays literal text —
+a dangling key is not silent. Without `--bib`, every bracket key
+cites.
+
+`--bib` also names the bibliography now: `ikat build` emits
+`\bibliography{refs}` (the file stem) and copies `refs.bib` into
+`--outdir`, which is where `bibtex` looks; a `bib_name` set in
+`--spec` wins over the stem. When the `.tex` cites but `bibtex`
+cannot run — no `.bib` for `\bibliography{X}`, or no `bibtex` on
+`PATH` — `build` says so on stderr (same `ikat build:` channel as
+the notes) instead of printing `[?]` and exiting 0.
 
 ## Templates
 

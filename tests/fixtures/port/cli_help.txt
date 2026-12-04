@@ -49,7 +49,8 @@ options:
   --toml TOML
   --outdir OUTDIR
   --spec SPEC           BuildSpec JSON (diagrams/plots/captions/...)
-  --bib BIB             .bib file: cite only its keys (else all keys pass)
+  --bib BIB             .bib file: cite only its keys and name the
+                        bibliography after it
   --author NAME         full author name; repeatable (replaces the scalar
                         author)
   --affiliation INST    institute in display order; repeatable
@@ -75,7 +76,8 @@ options:
   -h, --help            show this help message and exit
   --toml TOML
   --spec SPEC
-  --bib BIB             .bib file: cite only its keys (else all keys pass)
+  --bib BIB             .bib file: cite only its keys and name the
+                        bibliography after it
   --author NAME         full author name; repeatable (replaces the scalar
                         author)
   --affiliation INST    institute in display order; repeatable

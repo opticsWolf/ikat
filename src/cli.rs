@@ -413,7 +413,7 @@ struct WeaveArgs {
     toml: Option<String>,
     #[arg(long, value_name = "SPEC")]
     spec: Option<String>,
-    #[arg(long, value_name = "BIB", help = ".bib file: cite only its keys (else all keys pass)")]
+    #[arg(long, value_name = "BIB", help = ".bib file: cite only its keys and name the bibliography after it")]
     bib: Option<String>,
     #[command(flatten)]
     authors: AuthorArgs,
@@ -428,7 +428,7 @@ struct BuildArgs {
     outdir: Option<String>,
     #[arg(long, value_name = "SPEC", help = "BuildSpec JSON (diagrams/plots/captions/...)")]
     spec: Option<String>,
-    #[arg(long, value_name = "BIB", help = ".bib file: cite only its keys (else all keys pass)")]
+    #[arg(long, value_name = "BIB", help = ".bib file: cite only its keys and name the bibliography after it")]
     bib: Option<String>,
     #[command(flatten)]
     authors: AuthorArgs,
@@ -633,15 +633,16 @@ fn fail_host(io: &mut dyn CliIo, cmd: &str, failure: HostError) -> i32 {
 // ────────────────────────────────────────────────────────────────
 
 fn cmd_build(args: BuildArgs, io: &mut dyn CliIo) -> i32 {
-    let mut spec = match spec_from_json(args.spec.as_deref()) {
-        Ok(spec) => spec,
+    let input = match spec_from_json(args.spec.as_deref()) {
+        Ok(input) => input,
         Err(message) => return fail(io, "build", message),
     };
+    let mut spec = input.spec;
     if let Some(style) = args.bib_style.as_ref() {
         spec.bib_style = style.clone();
     }
     if let Some(bib) = args.bib.as_deref() {
-        if let Err(message) = apply_bib(&mut spec, bib) {
+        if let Err(message) = apply_bib(&mut spec, bib, input.names_bibliography) {
             return fail(io, "build", message);
         }
     }
@@ -660,6 +661,13 @@ fn cmd_build(args: BuildArgs, io: &mut dyn CliIo) -> i32 {
     let outdir = PathBuf::from(args.outdir.unwrap_or_else(|| ".".to_string()));
     if let Err(e) = std::fs::create_dir_all(&outdir) {
         return fail(io, "build", HostError::io(&e, &outdir));
+    }
+    // N-2: bibtex only reads the outdir, so the `.bib` has to be there
+    // under the name `\bibliography{}` asks for.
+    if let Some(bib) = args.bib.as_deref() {
+        if let Err(message) = stage_bib(&spec, bib, &outdir) {
+            return fail(io, "build", message);
+        }
     }
     let stem = file_stem(&args.md);
     let tex_path = outdir.join(format!("{stem}.tex"));
@@ -682,6 +690,11 @@ fn cmd_build(args: BuildArgs, io: &mut dyn CliIo) -> i32 {
     if args.no_pdf {
         return 0;
     }
+    // N-2: a citation the build cannot resolve prints `[?]` and still
+    // exits 0; say so before the compile rather than after.
+    if let Some(note) = crate::compile::bib_note(&outdir, &format!("{stem}.tex")) {
+        io.err(&format!("ikat build: {note}\n"));
+    }
     let pdf = match crate::compile::compile_pdf(
         &outdir,
         &format!("{stem}.tex"),
@@ -700,12 +713,13 @@ fn cmd_build(args: BuildArgs, io: &mut dyn CliIo) -> i32 {
 }
 
 fn cmd_weave(args: WeaveArgs, io: &mut dyn CliIo) -> i32 {
-    let mut spec = match spec_from_json(args.spec.as_deref()) {
-        Ok(spec) => spec,
+    let input = match spec_from_json(args.spec.as_deref()) {
+        Ok(input) => input,
         Err(message) => return fail(io, "weave", message),
     };
+    let mut spec = input.spec;
     if let Some(bib) = args.bib.as_deref() {
-        if let Err(message) = apply_bib(&mut spec, bib) {
+        if let Err(message) = apply_bib(&mut spec, bib, input.names_bibliography) {
             return fail(io, "weave", message);
         }
     }
@@ -757,9 +771,49 @@ fn weave_from_paths(
     })
 }
 
-fn apply_bib(spec: &mut BuildSpec, bib_path: &str) -> Result<(), String> {
+/// `--bib PATH`: the file's keys are the citation filter, and the file
+/// names the bibliography (`\bibliography{stem}`) unless `--spec` set
+/// `bib_name` itself. Before N-2 it only filtered the keyset, so the
+/// `.tex` kept naming `refs-paper`, bibtex found nothing and every
+/// citation printed `[?]`.
+fn apply_bib(
+    spec: &mut BuildSpec,
+    bib_path: &str,
+    names_bibliography: bool,
+) -> Result<(), String> {
     let source = document::read_text(Path::new(bib_path)).map_err(|e| e.to_string())?;
     spec.bib_keys = crate::table::bib_keys_of(&source).into();
+    if !names_bibliography {
+        spec.bib_name = crate::compile::py_stem(bib_path);
+    }
+    Ok(())
+}
+
+/// Stage the `--bib` file in the outdir, under the stem (or the
+/// spec's own `bib_name`) that `\bibliography{}` will ask bibtex for.
+/// An empty `bib_name` wrote no bibliography at all, so nothing is
+/// staged: `compile::bib_note` reports that instead.
+fn stage_bib(spec: &BuildSpec, bib_path: &str, outdir: &Path) -> Result<(), String> {
+    if spec.bib_name.is_empty() {
+        return Ok(());
+    }
+    let name = format!("{}.bib", spec.bib_name);
+    let dest = outdir.join(&name);
+    let source = Path::new(bib_path);
+    let same = match (source.canonicalize(), dest.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if same {
+        return Ok(());
+    }
+    std::fs::copy(source, &dest).map_err(|e| {
+        format!(
+            "--bib {}: {}",
+            error::py_repr(bib_path),
+            HostError::io(&e, &dest)
+        )
+    })?;
     Ok(())
 }
 
@@ -832,14 +886,27 @@ fn parse_int(text: &str) -> Option<i64> {
     text.trim().parse::<i64>().ok()
 }
 
-fn spec_from_json(path: Option<&str>) -> Result<BuildSpec, String> {
+/// `--spec`'s two facts: the spec itself, and whether the JSON named
+/// its own bibliography. `--bib` fills `bib_name` in only when it did
+/// not — an explicit `[spec] bib_name` stays authoritative.
+struct SpecInput {
+    spec: BuildSpec,
+    names_bibliography: bool,
+}
+
+fn spec_from_json(path: Option<&str>) -> Result<SpecInput, String> {
     let Some(path) = path else {
-        return Ok(BuildSpec::default());
+        return Ok(SpecInput { spec: BuildSpec::default(), names_bibliography: false });
     };
     let text = document::read_text(Path::new(path)).map_err(|e| e.to_string())?;
     // `spec_from_dict`: unknown top-level keys are ignored, entry
     // dicts coerce — both are serde's default behaviour.
-    serde_json::from_str(&text).map_err(|e| format!("invalid --spec JSON: {e}"))
+    let spec: BuildSpec = serde_json::from_str(&text).map_err(|e| format!("invalid --spec JSON: {e}"))?;
+    let names_bibliography = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|value| value.as_object().map(|map| map.contains_key("bib_name")))
+        .unwrap_or(false);
+    Ok(SpecInput { spec, names_bibliography })
 }
 
 /// `Path(md).stem`: the file name without its last extension.
@@ -860,7 +927,7 @@ fn file_size(path: &Path) -> u64 {
 
 fn cmd_layout(args: LayoutArgs, io: &mut dyn CliIo) -> i32 {
     let spec = match spec_from_json(args.spec.as_deref()) {
-        Ok(spec) => spec,
+        Ok(input) => input.spec,
         Err(message) => return fail(io, "layout", message),
     };
     let (md, toml_src) = match read_md_and_toml(&args.md, args.toml.as_deref()) {
@@ -1069,10 +1136,15 @@ fn cmd_skeleton(args: SkeletonArgs, io: &mut dyn CliIo) -> i32 {
 // ────────────────────────────────────────────────────────────────
 
 fn read_source(io: &mut dyn CliIo, path: &str) -> Result<String, String> {
-    if path == "-" {
-        return io.read_stdin();
-    }
-    document::read_text(Path::new(path)).map_err(|e| e.to_string())
+    let text = if path == "-" {
+        io.read_stdin()?
+    } else {
+        document::read_text(Path::new(path)).map_err(|e| e.to_string())?
+    };
+    // N-3: a PowerShell pipe writes U+FEFF ahead of the payload, and
+    // the unicode gate rejects it as an unrepresentable character; drop
+    // one here, before the gate or any parser sees it.
+    Ok(crate::unicode::strip_bom(&text).to_string())
 }
 
 fn cmd_flowchart(args: SingleFileArgs, io: &mut dyn CliIo) -> i32 {
@@ -1374,8 +1446,11 @@ fn preset_tikz(
     } else {
         document::read_text(Path::new(preset)).map_err(|e| e.to_string())?
     };
+    // N-3: JSON from a PowerShell pipe carries a leading U+FEFF, which
+    // serde reports as "expected value at line 1 column 1".
+    let raw = crate::unicode::strip_bom(&raw);
     let mut data: serde_json::Value =
-        serde_json::from_str(&raw).map_err(|e| format!("bad preset JSON: {e}"))?;
+        serde_json::from_str(raw).map_err(|e| format!("bad preset JSON: {e}"))?;
     let Some(map) = data.as_object_mut() else {
         return Err("preset must be a JSON object".to_string());
     };
@@ -2292,6 +2367,119 @@ mod tests {
             "{}",
             io.err
         );
+    }
+
+    #[test]
+    fn bib_option_names_the_bibliography_and_stages_the_file() {
+        // N-2: `--bib` used to filter the keyset only, so the `.tex`
+        // kept naming `refs-paper`, nothing was copied next to it and
+        // bibtex was skipped without a word.
+        let dir = sandbox("bib");
+        let md = dir.join("d.md");
+        std::fs::write(&md, "# T\n\nBody [`k1`] here.\n").unwrap();
+        let bib = dir.join("refs.bib");
+        std::fs::write(&bib, "@article{k1,\n  title = {A}\n}\n").unwrap();
+        let out = dir.join("out");
+        let (code, io) = run_args(&[
+            "build",
+            md.to_str().unwrap(),
+            "--bib",
+            bib.to_str().unwrap(),
+            "--outdir",
+            out.to_str().unwrap(),
+            "--no-pdf",
+        ]);
+        assert_eq!(code, 0, "{}", io.err);
+        let tex = std::fs::read_to_string(out.join("d.tex")).unwrap();
+        assert!(tex.contains("\\bibliography{refs}"), "{tex}");
+        assert!(!tex.contains("refs-paper"), "{tex}");
+        assert!(tex.contains("\\cite{k1}"), "{tex}");
+        assert!(
+            out.join("refs.bib").is_file(),
+            "the .bib must reach the outdir where bibtex looks"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn weave_names_the_bibliography_too() {
+        let dir = sandbox("weave-bib");
+        let md = dir.join("d.md");
+        std::fs::write(&md, "# T\n\nBody [`k1`] here.\n").unwrap();
+        let bib = dir.join("refs.bib");
+        std::fs::write(&bib, "@article{k1,\n  title = {A}\n}\n").unwrap();
+        let (code, io) = run_args(&["weave", md.to_str().unwrap(), "--bib", bib.to_str().unwrap()]);
+        assert_eq!(code, 0, "{}", io.err);
+        assert!(io.out.contains("\\bibliography{refs}"), "{}", io.out);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_explicit_bib_name_wins_over_the_file_stem() {
+        // The spec named its bibliography, so `--bib` only filters
+        // keys; the file is staged under the name the `.tex` asks for.
+        let dir = sandbox("bib-name");
+        let md = dir.join("d.md");
+        std::fs::write(&md, "# T\n\nBody [`k1`] here.\n").unwrap();
+        let bib = dir.join("refs.bib");
+        std::fs::write(&bib, "@article{k1,\n  title = {A}\n}\n").unwrap();
+        let spec = dir.join("s.json");
+        std::fs::write(&spec, "{\"bib_name\": \"refs-paper\"}").unwrap();
+        let out = dir.join("out");
+        let (code, io) = run_args(&[
+            "build",
+            md.to_str().unwrap(),
+            "--spec",
+            spec.to_str().unwrap(),
+            "--bib",
+            bib.to_str().unwrap(),
+            "--outdir",
+            out.to_str().unwrap(),
+            "--no-pdf",
+        ]);
+        assert_eq!(code, 0, "{}", io.err);
+        let tex = std::fs::read_to_string(out.join("d.tex")).unwrap();
+        assert!(tex.contains("\\bibliography{refs-paper}"), "{tex}");
+        assert!(
+            out.join("refs-paper.bib").is_file(),
+            "staged under \\bibliography's own name"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_leading_bom_is_stripped_from_every_text_input() {
+        // N-3: PowerShell pipes write U+FEFF ahead of the payload.
+        let dir = sandbox("bom");
+        let md = dir.join("d.md");
+        std::fs::write(&md, "\u{feff}# T\n\nBody.\n").unwrap();
+        let out = dir.join("out");
+        let (code, io) = run_args(&[
+            "build",
+            md.to_str().unwrap(),
+            "--outdir",
+            out.to_str().unwrap(),
+            "--no-pdf",
+        ]);
+        assert_eq!(code, 0, "{}", io.err);
+        let tex = std::fs::read_to_string(out.join("d.tex")).unwrap();
+        assert!(tex.contains("\\title{T}"), "{tex}");
+
+        let mut io = Recorder::new();
+        io.stdin = "\u{feff}graph TD\na[x] --> b[y]\n".to_string();
+        let code = run_with(["flowchart", "-"].iter().map(|a| a.to_string()), &mut io);
+        assert_eq!(code, 0, "{}", io.err);
+        assert!(io.out.contains("tikzpicture"), "{}", io.out);
+
+        let mut io = Recorder::new();
+        io.stdin = "\u{feff}{\"kind\": \"bar\", \"title\": \"t\", \"ylabel\": \"y\", \
+                    \"group_labels\": [\"a\"], \"series_names\": [\"s\"], \
+                    \"values\": [[1.0]], \"mins\": [[0.5]], \"maxs\": [[1.5]]}"
+            .to_string();
+        let code = run_with(["barchart", "--preset", "-"].iter().map(|a| a.to_string()), &mut io);
+        assert_eq!(code, 0, "{}", io.err);
+        assert!(io.out.contains("\\begin{axis}"), "{}", io.out);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

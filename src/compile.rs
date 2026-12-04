@@ -241,6 +241,78 @@ fn has_bib(workdir: &Path) -> bool {
         .any(|entry| entry.file_name().to_string_lossy().ends_with(".bib"))
 }
 
+/// The `\bibliography{a,b}` names a `.tex` declares, in source order
+/// (empty when the document has no bibliography).
+#[cfg_attr(not(feature = "cli"), allow(dead_code))]
+fn bib_names(tex: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (idx, _) in tex.match_indices("\\bibliography{") {
+        let start = idx + "\\bibliography{".len();
+        let Some(end) = tex[start..].find('}') else {
+            continue;
+        };
+        for name in tex[start..start + end].split(',') {
+            let name = name.trim();
+            if !name.is_empty() && !names.iter().any(|seen| seen == name) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
+}
+
+/// Why bibtex will not resolve this build's citations, or `None` when
+/// it will (N-2).
+///
+/// `--bib` used to only filter the keyset: the `.tex` kept naming
+/// `refs-paper`, no `.bib` ever reached the outdir, bibtex was skipped
+/// and every citation printed `[?]` with exit 0. `ikat build` asks this
+/// before compiling and reports the answer as a note, so the silently
+/// wrong PDF is at least announced. `main_tex` is resolved inside
+/// `workdir`, which is the outdir the compile will run in.
+///
+/// Only `ikat build` reads it, so a build without the `cli` feature
+/// (the wheel, the MCP server) has no caller for it.
+#[cfg_attr(not(feature = "cli"), allow(dead_code))]
+pub fn bib_note(workdir: &Path, main_tex: &str) -> Option<String> {
+    let source = crate::document::read_text(&workdir.join(main_tex)).ok()?;
+    let cites = ["\\cite{", "\\citep{", "\\citet{", "\\citep*{", "\\citet*{"]
+        .iter()
+        .any(|cmd| source.contains(cmd));
+    if !cites {
+        return None;
+    }
+    let names = bib_names(&source);
+    if names.is_empty() {
+        return Some(
+            "the manuscript cites with \\cite but the .tex has no \\bibliography{}: \
+             citations will print [?]"
+                .to_string(),
+        );
+    }
+    let missing: Vec<String> = names
+        .iter()
+        .filter(|name| !workdir.join(format!("{name}.bib")).is_file())
+        .map(|name| format!("{name}.bib"))
+        .collect();
+    if !missing.is_empty() {
+        return Some(format!(
+            "bibtex has no {} in the output directory for \\bibliography{{{}}}: \
+             citations will print [?] (pass --bib or copy the file next to the .tex)",
+            missing.join(", "),
+            names.join(",")
+        ));
+    }
+    if which("bibtex").is_none() {
+        return Some(format!(
+            "bibtex is not on PATH, so the .bbl for \\bibliography{{{}}} is never built: \
+             citations will print [?]",
+            names.join(",")
+        ));
+    }
+    None
+}
+
 /// The one PDF-exists check: three engines, one message.
 fn require_pdf(path: PathBuf, main_tex: &str) -> Result<PathBuf, CompileError> {
     if path.exists() {
@@ -602,5 +674,59 @@ mod tests {
     fn unknown_engine_names_the_options() {
         let err = compile_pdf(Path::new("."), "t.tex", false, "luatex").unwrap_err();
         assert_eq!(err.0, "unknown engine 'luatex' (pdflatex|tectonic|texres)");
+    }
+
+    #[test]
+    fn bib_names_reads_the_declaration() {
+        assert_eq!(
+            bib_names("\\bibliography{refs}\n"),
+            vec!["refs".to_string()]
+        );
+        assert_eq!(
+            bib_names("\\bibliography{a, b}\n\\bibliography{c}\n"),
+            vec!["a".to_string(), "b".to_string(), "c".to_string()]
+        );
+        assert!(bib_names("\\begin{document}x\\end{document}\n").is_empty());
+    }
+
+    #[test]
+    fn bib_note_names_the_missing_bibliography() {
+        // N-2: the build used to exit 0 with every citation `[?]`.
+        let dir = std::env::temp_dir().join(format!("ikat-bib-note-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("sandbox");
+        let tex = dir.join("d.tex");
+        // No \cite at all: nothing to warn about.
+        std::fs::write(&tex, "\\documentclass{article}\n\\begin{document}x\\end{document}\n")
+            .unwrap();
+        assert_eq!(bib_note(&dir, "d.tex"), None);
+        // A cite with no \bibliography{}: the .tex cannot resolve it.
+        std::fs::write(
+            &tex,
+            "\\documentclass{article}\n\\begin{document}see \\cite{k}\\end{document}\n",
+        )
+        .unwrap();
+        let note = bib_note(&dir, "d.tex").expect("a note");
+        assert!(note.contains("no \\bibliography{}"), "{note}");
+        // A cite and a declaration, but no .bib next to the .tex.
+        std::fs::write(
+            &tex,
+            "\\documentclass{article}\n\\begin{document}see \\cite{k}\n\
+             \\bibliography{refs}\\end{document}\n",
+        )
+        .unwrap();
+        let note = bib_note(&dir, "d.tex").expect("a note");
+        assert!(note.contains("no refs.bib"), "{note}");
+        assert!(note.contains("--bib"), "{note}");
+        // Staged: bibtex can run (only the tool itself can still be
+        // missing, which is the next note).
+        std::fs::write(dir.join("refs.bib"), "@article{k, title={A}}\n").unwrap();
+        let note = bib_note(&dir, "d.tex");
+        if which("bibtex").is_some() {
+            assert_eq!(note, None);
+        } else {
+            assert!(note.expect("a note").contains("bibtex is not on PATH"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

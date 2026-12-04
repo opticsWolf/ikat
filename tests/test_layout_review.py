@@ -77,7 +77,6 @@ def pdf_pages(log: Path) -> int:
 
 # --- L1: correctness -------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="N2: --bib does not reach \\bibliography")
 def test_n2_bib_option_names_the_bibliography(tmp_path):
     code, out = build(tmp_path, "one", pdf=False)
     assert code == 0
@@ -87,7 +86,6 @@ def test_n2_bib_option_names_the_bibliography(tmp_path):
 
 
 @needs_tex
-@pytest.mark.xfail(strict=True, reason="N2: --bib does not reach \\bibliography")
 def test_n2_citations_resolve_in_the_pdf(tmp_path):
     code, out = build(tmp_path, "two", pdf=True)
     assert code == 0
@@ -97,7 +95,6 @@ def test_n2_citations_resolve_in_the_pdf(tmp_path):
 
 
 @needs_tex
-@pytest.mark.xfail(strict=True, reason="I-08: \\par inside non-long \\author")
 @pytest.mark.parametrize("mode", ["one", "two"])
 def test_i08_author_block_compiles_under_article(tmp_path, mode):
     code, out = build(tmp_path, mode, pdf=True, authors=True)
@@ -105,7 +102,6 @@ def test_i08_author_block_compiles_under_article(tmp_path, mode):
     assert (out / "review.pdf").is_file()
 
 
-@pytest.mark.xfail(strict=True, reason="N3: leading BOM rejected")
 def test_n3_leading_bom_is_ignored(tmp_path):
     src = _copy_fixture(tmp_path)
     body = (src / "review.md").read_text(encoding="utf-8")
@@ -116,7 +112,6 @@ def test_n3_leading_bom_is_ignored(tmp_path):
     assert "tikzpicture" in tikz
 
 
-@pytest.mark.xfail(strict=True, reason="N4: captionless table prints 'Table 1: Table 1'")
 def test_n4_captionless_table_caption_not_doubled(tmp_path):
     code, out = build(tmp_path, "one", pdf=False)
     assert code == 0

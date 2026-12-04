@@ -692,6 +692,19 @@ fn split_trailing_atom(out: &str) -> Option<(String, String)> {
     Some((out[..cut].to_string(), out[cut..].to_string()))
 }
 
+/// One leading U+FEFF removed (N-3).
+///
+/// PowerShell's `Get-Content | ikat build -`, some editors and the odd
+/// CI step prepend a zero-width no-break space to UTF-8 text. It is not
+/// ASCII, so the gate rejected it as "Unicode character U+FEFF not set
+/// up for use with LaTeX" before any parser saw the document. Allowing
+/// it through the gate would only move the failure into the TeX log, so
+/// every text reader drops exactly one, at the byte level, before the
+/// gate runs. Text without a BOM is returned unchanged.
+pub fn strip_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// Check spec/CLI data with no manuscript line (author names,
 /// affiliations, thanks, plot labels): line-less `Error::data` so
 /// Python renders `path: message` + echo.
@@ -730,6 +743,24 @@ mod tests {
         assert!(check("plain ASCII $x^2$ -- here", 1).is_ok());
         // Every transliterated character passes.
         assert!(check("§ — – … ≈ ∅ ≤ × → ≥ µ ₂₁₃ ✓ ○ ◐ † ₀ₙᵢ ³", 1).is_ok());
+    }
+
+    #[test]
+    fn one_leading_bom_is_stripped_before_the_gate() {
+        // N-3: PowerShell pipes prepend U+FEFF; the gate used to reject
+        // it as an unrepresentable character.
+        let piped = "\u{feff}# Title\n\nBody.\n";
+        assert!(check(piped, 1).is_err(), "the BOM alone fails the gate");
+        assert_eq!(strip_bom(piped), "# Title\n\nBody.\n");
+        assert!(check(strip_bom(piped), 1).is_ok());
+        // Exactly one, and only at the start: a BOM inside the text is
+        // still an unrepresentable character.
+        assert_eq!(strip_bom("\u{feff}\u{feff}x"), "\u{feff}x");
+        assert!(check(strip_bom("\u{feff}\u{feff}x"), 1).is_err());
+        assert_eq!(strip_bom("x\u{feff}"), "x\u{feff}");
+        // Text without one is untouched.
+        assert_eq!(strip_bom("plain"), "plain");
+        assert_eq!(strip_bom(""), "");
     }
 
     #[test]

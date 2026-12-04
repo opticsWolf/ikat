@@ -50,7 +50,16 @@ ikat version
 ```
 
 - `--spec` is BuildSpec JSON (`diagrams/plots/table_captions/bib_style/...`).
-- `--bib refs.bib` derives the allowed citation keys (dangling keys fail).
+- Citations are inline code spans in brackets: ``[`k1`]`` becomes
+  `\cite{k1}`, ``[`a`, `b`]`` becomes `\cite{a,b}`.
+- `--bib refs.bib` is the citation file: its keys are the set the
+  manuscript may cite (dangling keys fail), and it names the
+  bibliography — the `.tex` gets `\bibliography{refs}` (the file stem)
+  and `build` copies `refs.bib` into `--outdir`, where `bibtex` looks.
+  A `bib_name` in `--spec` wins over the stem. When the `.tex` cites
+  but `bibtex` cannot run (no `.bib` for `\bibliography{X}`, or no
+  `bibtex` on PATH), `build` says so on stderr instead of printing
+  `[?]` silently.
 - `--engine tectonic` uses the `TECTONIC_EXE`/PATH binary cascade.
 - `--engine texres` runs the texres one-binary Rust TeX distribution
   (`TEXRES_EXE`/PATH; bundles LaTeX + packages + fonts + BibTeX, offline).

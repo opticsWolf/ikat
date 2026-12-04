@@ -169,7 +169,9 @@ pub fn absolute(path: &Path) -> PathBuf {
 }
 
 /// `Path.read_text(encoding="utf-8")`: bytes, strict UTF-8, universal
-/// newlines (`\r\n` and `\r` become `\n`).
+/// newlines (`\r\n` and `\r` become `\n`), and one leading U+FEFF
+/// dropped (N-3: PowerShell's `Get-Content | …` and some editors write
+/// one, which the unicode gate would otherwise reject).
 pub fn read_text(path: &Path) -> Result<String, HostError> {
     let bytes = std::fs::read(path).map_err(|e| HostError::io(&e, path))?;
     let text = String::from_utf8(bytes).map_err(|_| {
@@ -178,10 +180,11 @@ pub fn read_text(path: &Path) -> Result<String, HostError> {
             crate::error::py_repr(&path_str(path))
         ))
     })?;
+    let text = crate::unicode::strip_bom(text.as_str());
     if text.contains('\r') {
         Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
     } else {
-        Ok(text)
+        Ok(text.to_string())
     }
 }
 

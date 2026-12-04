@@ -52,3 +52,15 @@ def test_pyproject_version_matches_the_crate():
 def test_lockfile_follows_the_crate():
     assert (_lock_version(ROOT / "Cargo.lock")
             == _first_version(ROOT / "Cargo.toml"))
+
+
+def test_quickref_header_names_the_crate_version():
+    """`docs/QUICKREF.md` opens with `**vX.Y.Z · …**` (I-10).
+
+    The header said v0.13.6 through three releases; the release step
+    that bumps Cargo.toml now has to touch it too.
+    """
+    text = (ROOT / "docs" / "QUICKREF.md").read_text(encoding="utf-8")
+    m = re.search(r"^\*\*v(\d+\.\d+\.\d+) · ", text, re.MULTILINE)
+    assert m, "docs/QUICKREF.md has no '**vX.Y.Z · …**' header"
+    assert m.group(1) == _first_version(ROOT / "Cargo.toml")

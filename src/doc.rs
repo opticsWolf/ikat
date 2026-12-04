@@ -247,6 +247,13 @@ fn strip_tex_comments(skel: &str) -> String {
 /// `\maketitle`. Publisher heads fill `{{author}}` through
 /// `render_override` (acm/aps classes with per-author `\author`
 /// commands are out of scope and composed flat).
+///
+/// The line breaks are `\endgraf`, not `\par`: `article`'s `\author`
+/// is not `\long`, so a `\par` token inside its argument stops the
+/// scan with "Paragraph ended before \author was complete". `\endgraf`
+/// is a control sequence that only expands to `\par` when the parbox
+/// body is typeset, where the break is legal — so the same composed
+/// block works under IEEEtran and under `article`.
 pub fn author_front(spec: &BuildSpec) -> Result<String, Error> {
     if spec.authors.is_empty() {
         // Unicode gate (probe #2/#9): the legacy scalar reaches
@@ -315,7 +322,7 @@ pub fn author_front(spec: &BuildSpec) -> Result<String, Error> {
         .map(|(k, a)| format!("\\textsuperscript{{{}}}{}", k + 1, crate::esc::esc_text(a)))
         .collect();
     Ok(format!(
-        "\\parbox{{{BOX}}}{{\\centering {names}\\par\\vspace{{0.4em}}{{\\footnotesize {}\\par}}}}",
+        "\\parbox{{{BOX}}}{{\\centering {names}\\endgraf\\vspace{{0.4em}}{{\\footnotesize {}\\endgraf}}}}",
         rows.join("\\\\ ")
     ))
 }
@@ -1059,9 +1066,14 @@ pub fn convert(
                 // Compat (0.13.3): tables without a registry caption
                 // take an automatic `Table N` instead of failing
                 // (JATS tables arrive captionless from the kernel).
+                // N-4: the number is LaTeX's own, so the caption text
+                // is empty — `\caption{Table 1}` printed "Table 1:
+                // Table 1". `\caption{}` still typesets the label and
+                // still numbers the float, so `\label`/`\ref` and the
+                // note (which keeps naming the number) are unchanged.
                 let auto_cap;
                 let caption: &str = if table_idx >= spec.table_captions.len() {
-                    auto_cap = format!("Table {}", table_idx + 1);
+                    auto_cap = String::new();
                     crate::notes::push(format!(
                         "table #{table_idx} rendered with automatic caption 'Table {}' (compat)",
                         table_idx + 1
@@ -1364,6 +1376,10 @@ pub fn tex_for_tectonic(tex: &str) -> String {
 }
 
 pub fn build_document(md_text: &str, toml_src: &str, spec: &BuildSpec) -> Result<BuildResult, crate::error::Error> {
+    // N-3: a string payload (the Python API, an MCP `md_text`) may carry
+    // the same leading U+FEFF a PowerShell pipe writes to a file.
+    let md_text = crate::unicode::strip_bom(md_text);
+    let toml_src = crate::unicode::strip_bom(toml_src);
     let cfg = Config::from_toml(toml_src).map_err(|e| crate::error::Error::data(e, String::new()))?;
     let lines: Vec<String> = md_text.lines().map(|l| l.to_string()).collect();
     let (title, mut body, n_diagrams, n_tables, mut needs, mut notes) = convert(&lines, spec, &cfg)?;
@@ -2261,10 +2277,47 @@ mod tests {
         let want = concat!(
             "\\parbox{0.9\\textwidth}{\\centering ",
             "Marta Coll\\textsuperscript{1}, Other Author\\textsuperscript{1,2}",
-            "\\par\\vspace{0.4em}{\\footnotesize ",
-            "\\textsuperscript{1}Inst One\\\\ \\textsuperscript{2}Inst Two\\par}}",
+            "\\endgraf\\vspace{0.4em}{\\footnotesize ",
+            "\\textsuperscript{1}Inst One\\\\ \\textsuperscript{2}Inst Two\\endgraf}}",
         );
         assert_eq!(author_front(&s).unwrap(), want);
+    }
+
+    #[test]
+    fn author_front_never_emits_a_par_token() {
+        // I-08: `article`'s `\author` is not `\long`, so a `\par` token
+        // inside the argument is "Paragraph ended before \author was
+        // complete". `\endgraf` expands to `\par` when the parbox body
+        // is typeset, which is legal there.
+        let mut s = spec();
+        s.authors = vec!["A".into(), "B".into()];
+        s.affiliations = vec!["Inst One".into()];
+        s.author_affils = vec![vec![0], vec![0]];
+        let front = author_front(&s).unwrap();
+        assert!(!front.contains("\\par "), "{front}");
+        assert!(!front.contains("\\par\\"), "{front}");
+        assert!(!front.contains("\\par}"), "{front}");
+        assert_eq!(front.matches("\\endgraf").count(), 2, "{front}");
+    }
+
+    #[test]
+    fn multi_author_front_matter_builds_under_article() {
+        // The composed block reaches `\author` verbatim under a
+        // 1-column `article`, whose `\author` is not `\long`.
+        let mut s = spec();
+        s.diagrams.clear();
+        s.table_captions.clear();
+        s.authors = vec!["A. One".into(), "B. Two".into()];
+        s.affiliations = vec!["Uni X".into(), "Lab Y".into()];
+        s.author_affils = vec![vec![0], vec![1]];
+        let toml = "[document]\nclass = \"article\"\ncolumns = 1\n";
+        let r = build_document("# T\n\nPara.\n", toml, &s).unwrap();
+        assert!(
+            r.tex.contains("\\endgraf\\vspace{0.4em}"),
+            "got: {}",
+            r.tex
+        );
+        assert!(!r.tex.contains("\\par\\vspace"), "no \\par token: {}", r.tex);
     }
 
     #[test]
@@ -2300,6 +2353,45 @@ mod tests {
     }
 
     #[test]
+    fn captionless_table_lets_latex_number_it() {
+        // N-4: `\caption{Table 1}` printed "Table 1: Table 1" under
+        // LaTeX's own label. The float keeps a caption, so `\label`
+        // still resolves and the number is still LaTeX's; the note
+        // still says which table was captionless.
+        let mut s = spec();
+        s.diagrams.clear();
+        s.table_captions.clear();
+        let r = build_document("# T\n\n| A | B |\n|---|---|\n| 1 | 2 |\n", "", &s).unwrap();
+        assert!(!r.tex.contains("\\caption{Table 1}"), "got: {}", r.tex);
+        assert!(r.tex.contains("\\caption{}"), "got: {}", r.tex);
+        assert!(
+            r.notes.iter().any(|n| n
+                == "table #0 rendered with automatic caption 'Table 1' (compat)"),
+            "got: {:?}",
+            r.notes
+        );
+    }
+
+    #[test]
+    fn leading_bom_is_ignored_by_the_string_build() {
+        // N-3: the same payload a PowerShell pipe hands to a file, and
+        // therefore to `ikat.document.build_document`.
+        let mut s = spec();
+        s.diagrams.clear();
+        s.table_captions.clear();
+        let clean = build_document("# T\n\nPiped body.\n", "", &s).unwrap();
+        let piped = build_document("\u{feff}# T\n\nPiped body.\n", "", &s).unwrap();
+        assert_eq!(piped.tex, clean.tex);
+        let toml_clean = build_document("# T\n\nPiped body.\n", "[document]\ncolumns = 1\n", &s);
+        let toml_bom = build_document(
+            "# T\n\nPiped body.\n",
+            "\u{feff}[document]\ncolumns = 1\n",
+            &s,
+        );
+        assert_eq!(toml_bom.unwrap().tex, toml_clean.unwrap().tex);
+    }
+
+    #[test]
     fn generated_path_keeps_legacy_scalar_blockn() {
         let mut s = spec();
         s.diagrams.clear();
@@ -2319,7 +2411,7 @@ mod tests {
         let r = build_document("# T\n\nPara.\n", "", &s).unwrap();
         assert!(r
             .tex
-            .contains("\\author{\\parbox{0.9\\textwidth}{\\centering Marta Coll\\textsuperscript{1}, Second Author\\textsuperscript{1}\\par\\vspace{0.4em}{\\footnotesize \\textsuperscript{1}Inst One\\par}}}"));
+            .contains("\\author{\\parbox{0.9\\textwidth}{\\centering Marta Coll\\textsuperscript{1}, Second Author\\textsuperscript{1}\\endgraf\\vspace{0.4em}{\\footnotesize \\textsuperscript{1}Inst One\\endgraf}}}"));
     }
 
     #[test]
