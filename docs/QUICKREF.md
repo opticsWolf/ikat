@@ -1,6 +1,6 @@
 # ikat — Quick Reference
 
-**v0.21.0 · md → tex/pdf pipeline, Rust core + thin Python**
+**v0.22.0 · md → tex/pdf pipeline, Rust core + thin Python**
 
 ## Showcase paper
 
@@ -13,8 +13,8 @@ pip install ikat                     # users: published wheel (add "ikat[mcp]" f
 # contributors, from source:
 uv venv .venv && uv pip install -p .venv maturin pytest "mcp>=1,<2"
 VIRTUAL_ENV=$PWD/.venv maturin develop   # builds ikat._core in place
-cargo test                               # 206 Rust tests
-.venv/Scripts/pytest tests/              # 139 pytest (pytest tests/ elsewhere)
+cargo test                               # Rust tests (add --features cli,mcp,render for all)
+.venv/Scripts/pytest tests/              # pytest (pytest tests/ elsewhere)
 ```
 
 ## CLI (`ikat`)

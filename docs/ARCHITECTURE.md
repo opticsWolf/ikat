@@ -501,8 +501,8 @@ pre-empt non-lead content over `page_frac` of the text height to
 `page`; the section lead is exempt with `lead_bonus_cm` extra
 budget; short tables/plots pin `force`, short diagrams sit `here`;
 tables over `wide_ratio` × column go `wide`+`top`; `width=`
-shrinks for column overflow only (coordinates scale, text does
-not), floored by the crowding floor from placed `\node (ID) at`
+shrinks for column overflow only (`[scale=f,transform shape]`:
+coordinates, node boxes and text scale together), floored by the crowding floor from placed `\node (ID) at`
 labels (same-rank pairs, `NODE_CHAR_CM` 0.21 calibrated on the
 showcase sequence) and capped at 15% over the fit. Acceptance:
 applied to a showcase copy, the engine reproduces the hand layout

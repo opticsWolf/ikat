@@ -7,6 +7,85 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
+## v0.22.0 — layout: the page you have
+
+The stages of `docs/PLAN-LAYOUT.md` (L1a, L1b, L2, L3), pinned end to end by
+`tests/test_layout_review.py` on a stand-in review manuscript
+(`tests/fixtures/layout/review/`, 1- and 2-column `article`). The review now
+sets on two pages with no overfull box in both geometries; I-06 needed no
+stage of its own. The showcase paper changes on exactly eight
+`\begin{tabularx}` spec lines (23 pages, 0 overfull before and after).
+
+### Build correctness (L1a)
+- `ikat build --bib refs.bib` now names the bibliography: `\bibliography{refs}`
+  replaces the hard-coded `refs-paper`, the file is copied into `--outdir` where
+  bibtex looks, `weave --bib` names it too, and a `bib_name` set in `--spec` still
+  wins. A build that cites but cannot resolve — no `.bib` for `\bibliography{X}`,
+  no `\bibliography{}` at all, or no `bibtex` on PATH — says so on stderr instead of
+  leaving `[?]` in the PDF.
+- A bibliography style the TeX install lacks is a named, fixable error instead
+  of bibtex's raw "I couldn't open style file": ikat reads
+  `\bibliographystyle{S}`, probes `S.bst` with `kpsewhich`, lists it in
+  `ikat check` / `check_tex_env`, installs its tlmgr package with
+  `--ensure-packages` (`IEEEtran` → `ieeetran`), and otherwise stops the build
+  naming the file, the package and both fixes (`--ensure-packages`, or
+  `--bib-style plain|abbrv|unsrt|alpha|ieeetr`).
+- One leading U+FEFF (PowerShell pipes, some editors) is stripped before the
+  unicode gate on every text input: md/toml/spec/`.bib` files, stdin mermaid and
+  preset JSON, the Python string APIs and the MCP tools.
+- A captionless table no longer prints `Table 1: Table 1`: the caption text is
+  empty and LaTeX contributes the label and the number.
+- Multi-author front matter (`--author/--affiliation/--author-affil`) compiles
+  under `article` and any other non-`\long` `\author`: the author parbox breaks
+  lines with `\endgraf` instead of `\par`.
+- Docs: `QUICKREF.md`'s header is back to the crate version (pinned by
+  `tests/test_version.py`), and the citation syntax `` [`key`] `` /
+  `` [`a`, `b`] `` is documented in QUICKREF and the skill packs.
+
+### Diagrams (L1b)
+A fan-out of four or more long-labelled siblings no longer stops the build with
+`edge A->B crosses a node box; reroute exhausted`: the edge router also tries
+the far side of the box it grazes, and a bend a little along the segment, so
+plain-tree fans of four to nine siblings place and route (`TD` and `LR`).
+Diagrams that already routed keep their exact bends. When a diagram is wider
+than the space it is placed in, its node labels wrap at word boundaries onto
+balanced lines so the picture fits: the weaver passes the span width and the
+build note reports it (`line 12: diagram labels wrapped onto shorter lines to
+fit 17.8cm (22.9cm -> 17.6cm)`). A diagram that fits is byte-identical. New:
+`ikat flowchart --width W` (cm) and `flowchart_to_tikz(..., width=)`; both
+default to the natural size, which is exactly the old output.
+
+### Geometry (L2)
+`ikat layout` and the weave-time auto-adaptation measure the document's own
+geometry: `column_cm`, `textwidth_cm` and `textheight_cm` are derived from
+`[document] columns`, the class or the template head (probe-calibrated:
+`article-1col` 16.51cm, `article-2col` 17.78/8.71, `article-3col` 18.54/5.95,
+`ieee-conference` 17.8/8.9, `acm-sigconf` 17.79/8.48, `aps` 17.92/8.65,
+`elsevier` 13.71, `springer-llncs` 12.2, a template-less `article` 12.65 in
+one column and 16.48/8.07 with `twocolumn`), or from `[document] margins`;
+an explicit `[layout]` key still wins. A one-column document is no longer
+measured against an 8.9cm IEEE column, so `figure*`/`table*` are never
+emitted there. Tables read the same numbers (`Config::geometry()`). A diagram
+the document declares `wide` keeps the full measure once it is 1.15× wider
+than the column. Shrunk diagrams emit `[scale=f,transform shape]`: node boxes
+and text scale with the coordinates, so a `width=` fraction can no longer
+overflow its float.
+
+### Tables (L3)
+Math cells are measured from their rendered parts instead of their source
+characters: a `$...$` span is no longer one unbreakable token (the review's
+6.9cm "token" is 3.1cm) and the table sets upright where it belongs. The
+landscape decision has one source of truth: the build note and the
+`ikat layout` reason name the page that is emitted, and "landscape pages are
+off" appears only with `[tables] landscape = false`. Every table's column spec
+is now derived from its cells — ragged-right `X` columns instead of justified
+ones, `\hsize` weights from the p90 cell width summing to the column count,
+`l`/`c` for short id/number columns, and a floor so no column is narrower than
+its widest unbreakable word (a table too wide for its span keeps the equal
+split). This is the default for every table ikat sizes itself; it no longer
+depends on `[tables] compact_tables`. Explicit `table_specs` still win, and a
+spec without an `X` says it leaves the span unfilled.
+
 ## v0.21.0 — P2: render surface
 
 Stage P2 of `docs/PLAN-RENDER.md`: the two verbs, the Python functions and the
