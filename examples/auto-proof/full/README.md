@@ -26,8 +26,10 @@ Regenerate: `python examples/bench_fetch.py` (cache) then
   engine-mirroring thresholds (short `force`, wide `top`, tall `page`).
   The engine keeps them as-is; `applied` counts in REPORT.md are tables
   (and the two showcase-style width floors) only.
-- Dense numeric tables overflow narrow X columns (econ 441, psych 200,
-  math 219 overfulls): real JATS content, tabularx limits, kept full.
+- Dense numeric tables still crowd their columns (0.22.0: psych 14,
+  math 13 overfull boxes; econ, eng and med 0; every paper at most 14,
+  down from econ 441 / psych 200 / math 219 before the table ladder
+  and the cell-derived column spec): real JATS content, kept full.
 - `med-ioannidis-2005` tables live in JATS as graphics, not text:
   exported as honest prose placeholders, not invented cells.
 - Front matter is complete: every contrib (given names + surnames)

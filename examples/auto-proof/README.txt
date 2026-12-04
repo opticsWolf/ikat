@@ -18,8 +18,10 @@ scratch) were removed 2026-10-26; full/ supersedes them.
 Hand and auto showcases now AGREE (M7.10b era): the hand source
 ports the engine's winning attrs (tables span=column pos=force
 captionpos=bottom, skeleton-contract table span=wide pos=top,
-Fig 2 at the 0.57 floor), so both weave BYTE-IDENTICAL tex — 7
-pages, 0 overfull, final columns full into the References. Before
-the port the hand build predated M7.2/M7.4/M7.5 and left a sparse
-page 8; the hand PDF is the same document now, attrs written by
-hand instead of suggested.
+Fig 2 near the crowding floor). Rebuilt with 0.22.0 both are 7
+pages, 0 overfull, final columns full into the References. The
+.tex differs on three lines only: the two plots (hand fills the
+column; make-auto-paper.py pins `width=0.75`, since 0.13.7) and
+Fig 2's scale (hand `width=0.54`, engine 0.53 against the derived
+page geometry). Before the port the hand build predated
+M7.2/M7.4/M7.5 and left a sparse page 8.
