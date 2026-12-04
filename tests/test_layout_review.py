@@ -188,7 +188,6 @@ def test_i01_diagram_fits_its_span(tmp_path, mode):
 
 # --- L3: tables ------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="I-04: math cells measured as one unbreakable token")
 @pytest.mark.parametrize("mode", ["one", "two"])
 def test_i04_math_table_stays_upright(tmp_path, mode):
     code, out = build(tmp_path, mode, pdf=False)
@@ -197,7 +196,6 @@ def test_i04_math_table_stays_upright(tmp_path, mode):
     assert "\\begin{landscape}" not in tex
 
 
-@pytest.mark.xfail(strict=True, reason="I-05: notes claim landscape is off while emitting it")
 def test_i05_notes_match_the_output(tmp_path, capsys):
     capsys.readouterr()
     code, out = build(tmp_path, "one", pdf=False)
@@ -209,7 +207,11 @@ def test_i05_notes_match_the_output(tmp_path, capsys):
     assert "compact_tables = true to take a landscape page" not in report
 
 
-@pytest.mark.xfail(strict=True, reason="I-07: equal X columns, justified cells")
+@pytest.mark.xfail(
+    strict=True,
+    reason="I-07: the content spec is gated on [tables] compact_tables so the "
+    "showcase paper stays byte-identical (PLAN-LAYOUT L3, principle 1)",
+)
 def test_i07_table_columns_are_weighted_and_ragged(tmp_path):
     code, out = build(tmp_path, "one", pdf=False)
     assert code == 0

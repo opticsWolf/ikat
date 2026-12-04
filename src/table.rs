@@ -239,9 +239,6 @@ pub(crate) fn table_token_len(tok: &str) -> f64 {
     eff
 }
 
-/// Widest unbreakable token (whitespace-delimited run) across raw
-/// cells, in cm. `label_len` folds `$..$` math and `\X` escapes to
-/// one glyph each — the same ruler as the crowding floor.
 /// Longest unbreakable *segment* of a token: TeX breaks prose
 /// compounds at explicit hyphens and dashes
 /// (`Noise/multi-parent/island-framing`, `Levenberg–Marquardt`),
@@ -272,11 +269,452 @@ pub(crate) fn longest_segment(tok: &str) -> f64 {
     worst.max(table_token_len(&cur))
 }
 
+/// Scale from `mathwidth`'s 10pt design size to a table's `\small`
+/// (9pt): every ruler here is `\small` cm — `TableLevel::scale()`
+/// carries the smaller steps — so math measures come down with it.
+const MATH_SCALE: f64 = 0.9;
+
+/// A `$...$` span is not one token (I-04). TeX breaks inline math
+/// after a top-level relation or binary operator — and *nowhere else*:
+/// math glue (`\,`, `\;`, `\quad`) is not a breakpoint, which the
+/// review fixture proves by printing
+/// `4.1\,\mu\text{mol}\,\text{min}^{-1}\text{mg}^{-1}` on one line and
+/// 10.8pt over its `\small` column. So the unbreakable unit of a math
+/// cell is the run between two relations, measured as one: the
+/// audit's `$v_{\text{max}} = 4.1\,\mu\text{mol}\,\text{min}^{-1}
+/// \text{mg}^{-1}$` read 6.9cm of source characters and measures
+/// 3.1cm here (TeX's own line was ~2.9cm).
+/// Inside a script, a fraction or a `\left..\right` group nothing
+/// breaks either (those set as boxes).
+fn math_atoms(expr: &str) -> Vec<String> {
+    let cs: Vec<char> = expr.chars().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    // Brace depth, and `\left..\right` / environment nesting (TeX
+    // breaks neither).
+    let mut depth: i32 = 0;
+    let mut inner: i32 = 0;
+    let flush = |out: &mut Vec<String>, cur: &mut String| {
+        let t = cur.trim();
+        if !t.is_empty() {
+            out.push(t.to_string());
+        }
+        cur.clear();
+    };
+    let mut i = 0usize;
+    while i < cs.len() {
+        let c = cs[i];
+        if c == '\\' {
+            let start = i;
+            i += 1;
+            if i < cs.len() && cs[i].is_alphabetic() {
+                while i < cs.len() && cs[i].is_alphabetic() {
+                    i += 1;
+                }
+            } else if i < cs.len() {
+                i += 1; // control symbol: `\,`, `\:`, `\;`, `\ `
+            }
+            let cmd: String = cs[start..i].iter().collect();
+            match cmd.as_str() {
+                "\\left" | "\\begin" => inner += 1,
+                "\\right" | "\\end" => inner = (inner - 1).max(0),
+                _ => {}
+            }
+            let top = depth == 0 && inner == 0;
+            cur.push_str(&cmd);
+            if top && math_operator_w(&cmd) {
+                // TeX breaks *after* a relation/binary, which stays
+                // on the line above.
+                flush(&mut out, &mut cur);
+            }
+            continue;
+        }
+        match c {
+            '{' => {
+                depth += 1;
+                cur.push(c);
+            }
+            '}' => {
+                depth = (depth - 1).max(0);
+                cur.push(c);
+            }
+            _ => {
+                cur.push(c);
+                if depth == 0 && inner == 0 && matches!(c, '=' | '<' | '>' | '+' | '-') {
+                    while i + 1 < cs.len() && cs[i + 1] == ' ' {
+                        i += 1;
+                    }
+                    flush(&mut out, &mut cur);
+                }
+            }
+        }
+        i += 1;
+    }
+    flush(&mut out, &mut cur);
+    out
+}
+
+/// Relations and binaries TeX breaks after (in math mode).
+fn math_operator_w(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "\\pm" | "\\mp"
+            | "\\times"
+            | "\\cdot"
+            | "\\div"
+            | "\\ast"
+            | "\\star"
+            | "\\circ"
+            | "\\le"
+            | "\\leq"
+            | "\\ge"
+            | "\\geq"
+            | "\\ne"
+            | "\\neq"
+            | "\\approx"
+            | "\\sim"
+            | "\\simeq"
+            | "\\cong"
+            | "\\equiv"
+            | "\\propto"
+            | "\\to"
+            | "\\rightarrow"
+            | "\\leftarrow"
+            | "\\Rightarrow"
+            | "\\mapsto"
+            | "\\in"
+            | "\\notin"
+            | "\\subset"
+            | "\\subseteq"
+            | "\\supset"
+            | "\\cup"
+            | "\\cap"
+            | "\\otimes"
+            | "\\oplus"
+            | "\\land"
+            | "\\lor"
+            | "\\wedge"
+            | "\\vee"
+    )
+}
+
+/// Widest unbreakable atom of one math expression, in `\small` cm
+/// (the `mathwidth` model, scaled from its 10pt design size).
+fn math_worst_cm(expr: &str) -> f64 {
+    math_atoms(expr)
+        .iter()
+        .map(|a| crate::mathwidth::display_math_width_cm(a))
+        .fold(0.0, f64::max)
+        * MATH_SCALE
+}
+
+/// Widest unbreakable unit of one cell, in `\small` cm: prose runs
+/// keep the whitespace/`longest_segment` ruler, `$...$` spans are
+/// measured from their rendered math (I-04) instead of their source
+/// characters.
+pub(crate) fn cell_worst_cm(cell: &str) -> f64 {
+    let mut worst: f64 = 0.0;
+    let mut text = String::new();
+    let mut cs = cell.chars();
+    let text_worst = |s: &str| {
+        s.split_whitespace()
+            .map(longest_segment)
+            .reduce(f64::max)
+            .unwrap_or(0.0)
+            * TABLE_TOKEN_CM
+    };
+    while let Some(c) = cs.next() {
+        match c {
+            '\\' => {
+                // `\$` is a literal dollar, not a math delimiter.
+                text.push(c);
+                if let Some(n) = cs.next() {
+                    text.push(n);
+                }
+            }
+            '$' => {
+                worst = worst.max(text_worst(&text));
+                text.clear();
+                let mut expr = String::new();
+                while let Some(d) = cs.next() {
+                    if d == '\\' {
+                        expr.push(d);
+                        if let Some(n) = cs.next() {
+                            expr.push(n);
+                        }
+                        continue;
+                    }
+                    if d == '$' {
+                        break;
+                    }
+                    expr.push(d);
+                }
+                worst = worst.max(math_worst_cm(&expr));
+            }
+            _ => text.push(c),
+        }
+    }
+    worst.max(text_worst(&text))
+}
+
 /// The header row is set `\textbf`: Computer Modern bold extended
 /// runs ~14% wider than the regular face (measured: a bold
 /// `Thicknesses` at `\scriptsize` overran a column the regular ruler
 /// cleared by 2pt).
 const BOLD_FACTOR: f64 = 1.15;
+
+/// `\small` cm at or below which a column is a short id/number
+/// column: it sets at its natural width (`l`/`c`) and the X columns
+/// take the rest of the span. A one-digit column as wide as a prose
+/// column is the I-07 waste.
+const SHORT_COL_CM: f64 = 1.1;
+/// …and no cell in it may exceed this, or `l` overflows its natural
+/// width and the ruler bought nothing.
+const SHORT_MAX_CM: f64 = 1.6;
+/// Floor under an X column's weight: a nearly empty prose column
+/// still wraps, so it never gets a sliver.
+const MIN_WEIGHT_CM: f64 = 0.6;
+/// Safety on that floor. At the equal share the ruler's average-char
+/// price never needs headroom (one narrow column cannot be narrower
+/// than `span/ncols`); a *weighted* column can, and the ruler prices
+/// a wide-letter word low — bold `Attribute` is 1.74cm in the
+/// showcase example where the ruler says 1.66, which printed 2.1pt
+/// overfull at a 0.73 weight. 15% buys that back.
+const WEIGHT_SAFETY: f64 = 1.15;
+
+/// Natural one-line width of a cell in `\small` cm: prose words on the
+/// `TABLE_TOKEN_CM` ruler with one space between them, `$...$` spans
+/// from the rendered expression (`mathwidth`, scaled to `\small`).
+fn cell_width_cm(cell: &str) -> f64 {
+    let mut total: f64 = 0.0;
+    let mut text = String::new();
+    let mut cs = cell.chars();
+    let text_w = |s: &str| {
+        let mut w = 0.0;
+        let mut n = 0;
+        for tok in s.split_whitespace() {
+            if n > 0 {
+                w += HEIGHT_SPACE_CM;
+            }
+            w += table_token_len(tok) * TABLE_TOKEN_CM;
+            n += 1;
+        }
+        w
+    };
+    while let Some(c) = cs.next() {
+        match c {
+            '\\' => {
+                text.push(c);
+                if let Some(n) = cs.next() {
+                    text.push(n);
+                }
+            }
+            '$' => {
+                total += text_w(&text);
+                text.clear();
+                let mut expr = String::new();
+                while let Some(d) = cs.next() {
+                    if d == '\\' {
+                        expr.push(d);
+                        if let Some(n) = cs.next() {
+                            expr.push(n);
+                        }
+                        continue;
+                    }
+                    if d == '$' {
+                        break;
+                    }
+                    expr.push(d);
+                }
+                total += crate::mathwidth::display_math_width_cm(&expr) * MATH_SCALE;
+            }
+            _ => text.push(c),
+        }
+    }
+    total + text_w(&text)
+}
+
+/// Per column: (p90 cell width, widest cell) in `\small` cm. p90 —
+/// not the maximum — decides the weight: one outlier cell must not
+/// set a column's share (it wraps; the rest of the column is the
+/// width the reader reads). The header row measures bold, like every
+/// other ruler here.
+fn column_widths(rows: &[Vec<String>], ncols: usize) -> Vec<(f64, f64)> {
+    (0..ncols)
+        .map(|c| {
+            let mut w: Vec<f64> = rows
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| r.get(c).map(|s| cell_width_cm(s) * row_weight(i)))
+                .collect();
+            if w.is_empty() {
+                return (0.0, 0.0);
+            }
+            w.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let widest = *w.last().unwrap();
+            let i = ((w.len() as f64 * 0.9).ceil() as usize).clamp(1, w.len()) - 1;
+            (w[i], widest)
+        })
+        .collect()
+}
+
+/// Is this column a short number/id column? `c` for numeric content
+/// (numbers read centered under a header), `l` for short words.
+fn fixed_col_kind(rows: &[Vec<String>], c: usize, p90: f64, widest: f64) -> Option<char> {
+    if p90 > SHORT_COL_CM || widest > SHORT_MAX_CM {
+        return None;
+    }
+    // Data rows decide numeric-ness (`#` over `1`/`2` is a number
+    // column with a label above it, and LaTeX centers it).
+    let cells: Vec<&String> = rows.iter().skip(1).filter_map(|r| r.get(c)).filter(|s| !s.trim().is_empty()).collect();
+    let numeric = !cells.is_empty()
+        && cells.iter().all(|s| {
+            s.chars()
+                .all(|ch| ch.is_ascii_digit() || matches!(ch, '.' | ',' | '%' | '+' | '-' | '/' | ' ' | '\u{2212}'))
+        });
+    Some(if numeric { 'c' } else { 'l' })
+}
+
+/// The `tabularx` column spec from the cells ikat is about to emit
+/// (I-07): ragged-right X columns (`\raggedright\arraybackslash`, so
+/// words are not stretched across a narrow column), X weights from
+/// the p90 cell width (`\hsize` weights summing to the X count), and
+/// `l`/`c` for short id/number columns.
+///
+/// A weight is a *preference*: no column may end up narrower than its
+/// own unbreakable unit (the I-04 ruler), or the spec would trade a
+/// wide column's air for an overflowing narrow one. Columns pinned at
+/// that floor drop out of the share and the rest divide the rest;
+/// when the floors alone overrun the span the cells cannot fit there
+/// at all and the plain ratio stands (a zero weight would be a broken
+/// preamble, not a tight table).
+///
+/// `array` provides `>{}` and `\arraybackslash`; `tabularx` loads it
+/// (`\RequirePackage{array}`), so the spec is available wherever a
+/// table is emitted and no head needs the package added.
+fn content_spec(rows: &[Vec<String>], ncols: usize, span_cm: f64, level: TableLevel) -> String {
+    let scale = level.scale();
+    let pad2 = 2.0 * level.pad_cm();
+    let widths = column_widths(rows, ncols);
+    let worst: Vec<f64> = (0..ncols)
+        .map(|c| {
+            rows.iter()
+                .enumerate()
+                .filter_map(|(i, r)| r.get(c).map(|s| cell_worst_cm(s) * row_weight(i)))
+                .fold(0.0, f64::max)
+        })
+        .collect();
+    // Every measure is `\small` cm; the level scales the glyphs.
+    let p90: Vec<f64> = widths.iter().map(|(p, _)| p * scale).collect();
+    let widest: Vec<f64> = widths.iter().map(|(_, w)| w * scale).collect();
+    let bare: Vec<f64> = worst.iter().map(|w| w * scale).collect();
+    let mut fixed: Vec<Option<char>> = (0..ncols)
+        .map(|c| fixed_col_kind(rows, c, p90[c], widest[c]))
+        .collect();
+    let mut n_x = fixed.iter().filter(|f| f.is_none()).count();
+    let mut avail = span_cm
+        - (0..ncols)
+            .filter(|c| fixed[*c].is_some())
+            .map(|c| widest[c] + pad2)
+            .sum::<f64>();
+    // Short columns that starve the X ones (or leave none at all) are
+    // not short columns; the plain width wins.
+    if n_x == 0 || avail < n_x as f64 * (MIN_WEIGHT_CM + pad2) {
+        fixed = vec![None; ncols];
+        n_x = ncols;
+        avail = span_cm;
+    }
+    // Preferred share (p90, but at least the column's own floor).
+    let need: Vec<f64> = (0..ncols)
+        .map(|c| (bare[c] * WEIGHT_SAFETY + pad2).max(MIN_WEIGHT_CM))
+        .collect();
+    let target: Vec<f64> = (0..ncols)
+        .map(|c| if fixed[c].is_some() { 0.0 } else { p90[c].max(need[c]) })
+        .collect();
+    let mut share = vec![0.0f64; ncols];
+    let run: Vec<usize> = (0..ncols).filter(|c| fixed[*c].is_none()).collect();
+    let sum_t: f64 = run.iter().map(|c| target[*c]).sum();
+    let sum_need: f64 = run.iter().map(|c| need[*c]).sum();
+    if sum_need >= avail || sum_t <= 0.0 {
+        // No allocation clears every floor: the cells overflow this
+        // span whatever the spec says. Keep the plain ratio.
+        for c in &run {
+            share[*c] = avail * target[*c] / sum_t;
+        }
+    } else {
+        let mut rest = run.clone();
+        let mut budget = avail;
+        while !rest.is_empty() {
+            let sum_t: f64 = rest.iter().map(|c| target[*c]).sum();
+            let pinned: Vec<usize> = rest
+                .iter()
+                .copied()
+                .filter(|c| sum_t > 0.0 && budget * target[*c] / sum_t < need[*c] - 1e-9)
+                .collect();
+            if pinned.is_empty() {
+                for c in &rest {
+                    share[*c] = budget * target[*c] / sum_t;
+                }
+                break;
+            }
+            for c in &pinned {
+                share[*c] = need[*c];
+                budget -= need[*c];
+            }
+            rest.retain(|c| !pinned.contains(c));
+        }
+    }
+    // Weights are relative to the equal share, so they sum to the X
+    // count (`n\hsize` is what tabularx expects).
+    let mut weight: Vec<f64> = (0..ncols)
+        .map(|c| {
+            if fixed[c].is_some() || avail <= 0.0 {
+                0.0
+            } else {
+                (n_x as f64 * share[c] / avail * 100.0).round() / 100.0
+            }
+        })
+        .collect();
+    // The weights must sum to the X count exactly: the rounding
+    // remainder rides on the widest X column.
+    let widest_x = (0..ncols)
+        .filter(|c| fixed[*c].is_none())
+        .max_by(|a, b| target[*a].partial_cmp(&target[*b]).unwrap_or(std::cmp::Ordering::Equal));
+    if let Some(c) = widest_x {
+        let rest: f64 = weight.iter().enumerate().filter(|(i, _)| *i != c).map(|(_, w)| *w).sum();
+        weight[c] = ((n_x as f64 - rest) * 100.0).round() / 100.0;
+    }
+    let mut out = String::new();
+    for c in 0..ncols {
+        match fixed[c] {
+            Some(ch) => out.push(ch),
+            None => {
+                out.push_str(">{\\raggedright\\arraybackslash");
+                if (weight[c] - 1.0).abs() > 0.005 {
+                    out.push_str(&format!("\\hsize={:.2}\\hsize", weight[c]));
+                }
+                out.push_str("}X");
+            }
+        }
+    }
+    out
+}
+
+/// Tables ikat sizes itself take the content-derived spec; an
+/// explicit `table_specs` entry always wins (I-07).
+///
+/// "Sizes itself" is the manuscript-level table opt-in: with
+/// `compact_tables` the weaver is already choosing the font, the
+/// padding and the span, so it chooses the column widths too. A table
+/// that only passes through the declared shape keeps the plain
+/// all-`X` spec byte for byte — that is what keeps the frozen showcase
+/// paper (IEEEtran, `compact_tables` off) identical, and what the
+/// planner's L3 note ("tables that set fine today stay byte-identical")
+/// asks for: an all-`X` spec is exactly as wide as the span, so it
+/// wastes room but never overflows.
+fn uses_content_spec(compact: bool, spec: Option<&str>) -> bool {
+    spec.is_none() && compact
+}
 
 /// Ruler weight of row `i`: the header (row 0) is bold.
 fn row_weight(i: usize) -> f64 {
@@ -291,10 +729,9 @@ pub(crate) fn worst_token_cm(rows: &[Vec<String>]) -> f64 {
     rows.iter()
         .enumerate()
         .flat_map(|(i, r)| r.iter().map(move |c| (i, c)))
-        .flat_map(|(i, c)| c.split_whitespace().map(move |t| longest_segment(t) * row_weight(i)))
+        .map(|(i, c)| cell_worst_cm(c) * row_weight(i))
         .reduce(f64::max)
         .unwrap_or(0.0)
-        * TABLE_TOKEN_CM
 }
 
 /// Split marker: survives `inline()` (`esc_text` would destroy a
@@ -345,20 +782,14 @@ pub(crate) fn worst_stacked_cm(rows: &[Vec<String>]) -> f64 {
                 * match split_est_se(c) {
                     Some(stacked) => stacked
                         .split(STACK_MARK)
-                        .flat_map(|line| line.split_whitespace())
-                        .map(longest_segment)
+                        .map(cell_worst_cm)
                         .reduce(f64::max)
                         .unwrap_or(0.0),
-                    None => c
-                        .split_whitespace()
-                        .map(longest_segment)
-                        .reduce(f64::max)
-                        .unwrap_or(0.0),
+                    None => cell_worst_cm(c),
                 }
         })
         .reduce(f64::max)
         .unwrap_or(0.0)
-        * TABLE_TOKEN_CM
 }
 
 /// Estimated wrapped line count for one row at a given column width
@@ -622,8 +1053,9 @@ pub(crate) fn decide_table(
     compact: bool,
     in_flow_cm: f64,
     page_cm: f64,
+    auto_adapt: bool,
 ) -> TablePlan {
-    plan_table(fit, wide, ncols, data, compact, in_flow_cm, page_cm, false)
+    plan_table(fit, wide, ncols, data, compact, in_flow_cm, page_cm, auto_adapt)
 }
 
 /// A table's emitted shape: span, orientation, level, rows, and the
@@ -777,19 +1209,31 @@ pub(crate) fn plan_table(
     }
     let n = chunks.len().max(1);
     let est = est_height_cm(&data, span, ncols, shape.level, fit.arraystretch);
+    let level_tex = shape.level.size_tex();
+    // The note names the shape that is emitted, never a rung the
+    // ladder did not take (I-05): a landscape page here is a
+    // landscape page in the TeX, and "landscape pages are off" only
+    // when `[tables] landscape = false` left it out.
     let note = if n > 1 {
         format!(
-            "table estimated {est:.1}cm tall at {span:.1}cm width: exceeds the {budget:.1}cm-safe page budget even at {}, split across {n} floats with repeated header",
-            shape.level.size_tex()
+            "table estimated {est:.1}cm tall at {span:.1}cm width: exceeds the {budget:.1}cm-safe page budget even at {level_tex}, split across {n} floats with repeated header"
+        )
+    } else if shape.landscape {
+        // Width fits the rotated page, height does not: the float
+        // still takes that page, at the densest level.
+        format!(
+            "table needs {worst:.1}cm per column: no upright span holds it and it is taller than a landscape page takes whole, set on a landscape page ({:.1}cm wide) at {level_tex}",
+            fit.landscape_width_cm()
+        )
+    } else if !fit.landscape {
+        format!(
+            "table needs {worst:.1}cm per column at {:.1}cm of span: no upright span holds it and landscape pages are off ([tables] landscape = false), emitted at {level_tex}",
+            shape.span_cm(fit)
         )
     } else {
-        // Width, not height, is the blocker and the landscape page is
-        // off (`[tables] landscape = false`): the table is emitted
-        // whole at the widest span, honestly over-wide.
         format!(
-            "table needs {worst:.1}cm per column at {:.1}cm of span: no span or page holds it and landscape pages are off ([tables] landscape = false), emitted at {}",
-            shape.span_cm(fit),
-            shape.level.size_tex()
+            "table needs {worst:.1}cm per column at {:.1}cm of span: no page holds it at any size, emitted over-wide at {level_tex}",
+            shape.span_cm(fit)
         )
     };
     TablePlan {
@@ -866,6 +1310,29 @@ pub fn table_block(
     if let Some(note) = &plan.note {
         notes.push(format!("table (line {line}): {note}"));
     }
+    // The column spec: an explicit `table_specs` entry wins; otherwise
+    // the cells decide (I-07). A spec with no `X` cannot fill the span
+    // the fit chose, and tabularx will set its natural width instead —
+    // say so rather than leave a silently under-filled float.
+    let column_spec: Option<String> = match spec {
+        Some(s) => {
+            if !s.contains('X') && !s.contains('x') {
+                let span_desc = if shape.landscape {
+                    "landscape page".to_string()
+                } else {
+                    fit.span_tex(shape.span_cols)
+                };
+                notes.push(format!(
+                    "table (line {line}): explicit table_specs '{s}' has no X column: the table sets to its natural width, not the {span_desc} span"
+                ));
+            }
+            Some(s.to_string())
+        }
+        None if uses_content_spec(compact, spec) => {
+            Some(content_spec(out, n, shape.span_cm(&fit), level))
+        }
+        None => None,
+    };
     // A pin holds a single-column portrait float only: a promoted
     // span, a landscape page or a height promotion degrades to a
     // float (same fail-soft as `here` -> `ht`).
@@ -989,7 +1456,10 @@ pub fn table_block(
         lines.push(format!("\\renewcommand{{\\arraystretch}}{{{:.2}}}", fit.arraystretch.max(1.0)));
         lines.push(format!("\\setlength{{\\extrarowheight}}{{{ROW_AIR_TEX}}}"));
         lines.push(format!("\\setlength{{\\tabcolsep}}{{{pad}}}"));
-        lines.push(format!("\\begin{{tabularx}}{{{w}}}{{{}}}", spec.unwrap_or(&"X".repeat(n))));
+        lines.push(format!(
+            "\\begin{{tabularx}}{{{w}}}{{{}}}",
+            column_spec.as_deref().unwrap_or(&"X".repeat(n))
+        ));
         lines.push("\\hline".to_string());
         let mut first = true;
         for ri in &idxs {
@@ -1283,9 +1753,78 @@ mod tests {
         // 13-col share whole — measured, not discounted.
         let rows = vec![vec!["x".to_string()], vec!["globalization".to_string()]];
         assert!((worst_token_cm(&rows) - 13.0 * 0.16).abs() < 1e-9, "got {}", worst_token_cm(&rows));
-        // Math folds: `$\\rho$` counts one glyph, not seven chars.
+        // Math measures from its rendered glyphs, not its source:
+        // `$\rho$` is one glyph either way (0.1817cm at 10pt design
+        // size, 9/10 of it at a table's `\small`).
         let rows = vec![vec![String::new()], vec!["$\\rho$".to_string()]];
-        assert!((worst_token_cm(&rows) - 0.16).abs() < 1e-9, "got {}", worst_token_cm(&rows));
+        assert!((worst_token_cm(&rows) - 0.1817 * MATH_SCALE).abs() < 1e-9, "got {}", worst_token_cm(&rows));
+    }
+
+    /// A cell's prose ruler is unchanged by the math work of I-04: a
+    /// table without `$` measures exactly as it did before, which is
+    /// what keeps fitting tables byte-identical.
+    #[test]
+    fn math_measure_leaves_prose_cells_alone() {
+        for cell in ["government expenditure", "-0.234**(0.096)", "island-framing", "n/a"] {
+            let want = cell
+                .split_whitespace()
+                .map(longest_segment)
+                .reduce(f64::max)
+                .unwrap_or(0.0)
+                * TABLE_TOKEN_CM;
+            assert!((cell_worst_cm(cell) - want).abs() < 1e-12, "{cell}: {}", cell_worst_cm(cell));
+        }
+    }
+
+    /// I-04: a math cell binds at its widest *atom*, not at its source
+    /// character count. The audit's 6.9cm token is three ~1cm atoms.
+    #[test]
+    fn math_cell_binds_at_its_widest_atom() {
+        let cell = "$v_{\\text{max}} = 4.1\\,\\mu\\text{mol}\\,\\text{min}^{-1}\\text{mg}^{-1}$";
+        let cm = cell_worst_cm(cell);
+        // The unbreakable run is what prints after the `=`: math glue
+        // is not a breakpoint, so `4.1\,\mu\text{mol}\,\text{min}^{-1}
+        // \text{mg}^{-1}` is one unit — 3.10cm here (TeX printed it
+        // 10.8pt over a 2.55cm column at `\small`, i.e. ~2.9cm), never
+        // the 6.9cm the source characters measure.
+        assert!((cm - 3.101).abs() < 0.02, "math cell measured {cm:.3}cm");
+        // TeX breaks after a relation, so the left-hand side is its own
+        // atom and the glue-separated run is the next one.
+        let atoms = math_atoms("v_{\\text{max}} = 4.1\\,\\mu\\text{mol}");
+        assert_eq!(atoms, vec!["v_{\\text{max}} =", "4.1\\,\\mu\\text{mol}"], "{atoms:?}");
+        // No top-level break inside a script, a fraction or a
+        // `\left..\right` group: those set as boxes.
+        assert_eq!(math_atoms("\\frac{a}{b}"), vec!["\\frac{a}{b}"]);
+        assert_eq!(math_atoms("\\left( a = b \\right)"), vec!["\\left( a = b \\right)"]);
+        assert_eq!(math_atoms("v_{\\text{max}}"), vec!["v_{\\text{max}}"]);
+        // A `\$` is a literal dollar, not a math delimiter: the cell
+        // keeps the prose ruler (`unit` binds at 4 chars).
+        assert!((cell_worst_cm("\\$5 per unit") - 4.0 * TABLE_TOKEN_CM).abs() < 1e-12);
+    }
+
+    /// The fixture's math table holds a one-column document's text
+    /// width at full size: no landscape page, no shrink (I-04).
+    /// In a one-column class the declared column span is the text
+    /// width, which is the page the table is emitted into.
+    #[test]
+    fn math_table_stays_upright_at_full_size() {
+        let rows = [
+            "| Method | Max. rate | Affinity | Limitation |".to_string(),
+            "|---|---|---|---|".to_string(),
+            "| Coupled | $v_{\\text{max}} = 4.1\\,\\mu\\text{mol}\\,\\text{min}^{-1}\\text{mg}^{-1}$ | $K_{\\text{M}} = 0.95\\,\\text{mmol}\\,\\text{L}^{-1}$ | Indirect readout, coupling enzyme must be in excess |".to_string(),
+            "| Radiolabel | $v_{\\text{max}} = 0.8\\,\\mu\\text{mol}\\,\\text{min}^{-1}\\text{mg}^{-1}$ | $K_{\\text{M}} = 0.3\\,\\text{mmol}\\,\\text{L}^{-1}$ | Requires licensed isotope handling |".to_string(),
+        ];
+        // A one-column document's declared column span is its text
+        // width (17.8cm in the default policy), which is the page the
+        // table is emitted into — four columns of 4.45cm share hold
+        // the 3.1cm math run at `\small`.
+        let fit = TableFit { columns: 1, ..TableFit::default() };
+        let (got, needs, notes) = block_fit(&rows, "C.", Span::Column, Pos::Top, None, fit, false, true);
+        assert!(!got.contains("landscape"), "stays upright: {got}");
+        assert!(!needs.landscape);
+        assert!(got.contains("\\small"), "full size: {got}");
+        assert!(!got.contains("continued"), "one float: {got}");
+        assert!(notes.is_empty(), "no adaptation to report: {notes:?}");
     }
 
     #[test]
@@ -1595,6 +2134,160 @@ mod tests {
         assert!(tab < gap && gap < cap, "gap above the caption: {got}");
         assert_eq!(got.matches("\\vspace{0.75\\baselineskip}").count(), 1, "{got}");
         assert!(got.contains("\\setlength{\\belowcaptionskip}{0pt}"), "{got}");
+    }
+
+    #[test]
+    fn landscape_note_matches_the_emitted_page() {
+        // I-05: the note describes the float that is emitted. A
+        // landscape page in the TeX must never be reported as
+        // "landscape pages are off".
+        let (got, needs, notes) = block(
+            &number_rows(13, "-0.12345678", 1),
+            "W.",
+            Span::Wide,
+            Pos::Top,
+            None,
+            true,
+            false,
+        );
+        assert!(got.contains("\\begin{landscape}"), "{got}");
+        assert!(needs.landscape);
+        let note = notes.join("\n");
+        assert!(note.contains("landscape page"), "{note}");
+        assert!(!note.contains("landscape pages are off"), "{note}");
+        // …and the wording appears exactly when the knob turned the
+        // page off: the wide cells then split/no-page upright.
+        let fit = TableFit { landscape: false, ..TableFit::default() };
+        let (got, _, notes) = block_fit(
+            &number_rows(13, "-0.12345678", 1),
+            "W.",
+            Span::Wide,
+            Pos::Top,
+            None,
+            fit,
+            true,
+            false,
+        );
+        assert!(!got.contains("landscape"), "{got}");
+        let note = notes.join("\n");
+        assert!(note.contains("landscape pages are off"), "{note}");
+    }
+
+    // ── I-07: the column spec from the cells ────────────────────
+    /// The fixture's table: a short `Method`/number column beside a
+    /// wide prose one gets less room than the prose, every X column
+    /// is ragged, and the weights add up to the X count.
+    #[test]
+    fn column_spec_weights_by_cell_width() {
+        let rows: Vec<Vec<String>> = [
+            "| # | Method | Affinity | Limitation |",
+            "| 1 | Coupled | $K_{\\text{M}} = 0.95$ | Indirect readout, coupling enzyme must be in excess |",
+            "| 2 | Radiolabel | $K_{\\text{M}} = 0.3$ | Requires licensed isotope handling |",
+        ]
+        .iter()
+        .map(|r| split_row(r))
+        .collect();
+        let spec = content_spec(&rows, 4, 16.5, TableLevel::Fit);
+        assert!(spec.starts_with('c'), "short numeric column sets centered: {spec}");
+        assert_eq!(spec.matches("raggedright").count(), 3, "every X is ragged: {spec}");
+        let weights: Vec<f64> = spec
+            .match_indices("\\hsize=")
+            .map(|(i, _)| {
+                let rest = &spec[i + "\\hsize=".len()..];
+                rest[..rest.find('\\').unwrap()].parse().unwrap()
+            })
+            .collect();
+        assert_eq!(weights.len(), 3, "{spec}");
+        let sum: f64 = weights.iter().sum();
+        assert!((sum - 3.0).abs() < 1e-9, "weights sum to the X count: {weights:?}");
+        // The prose column gets more than the three-cell `Method`.
+        assert!(weights[2] > weights[1], "{weights:?}");
+        assert!(spec.ends_with("}X"), "{spec}");
+    }
+
+    /// No weighted column may end up narrower than its own
+    /// unbreakable unit: a weight is a preference, not a licence to
+    /// overflow the narrow column on the way to a wide one.
+    #[test]
+    fn column_spec_never_starves_a_narrow_column() {
+        let rows: Vec<Vec<String>> = [
+            "| Method | Max. rate | Affinity | Limitation |",
+            "| Fluorescent | $v_{\\text{max}} = 0.2\\,\\mu\\text{mol}\\,\\text{min}^{-1}\\text{mg}^{-1}$ | $K_{\\text{M}} = 0.01\\,\\text{mmol}\\,\\text{L}^{-1}$ | Chlorophyll quenching lowers sensitivity |",
+        ]
+        .iter()
+        .map(|r| split_row(r))
+        .collect();
+        // 1-column `article` text width: the four narrow prose columns
+        // fit, so the floors are what decides the weights.
+        let span = 16.5;
+        let spec = content_spec(&rows, 4, span, TableLevel::Fit);
+        let weights: Vec<f64> = spec
+            .match_indices("\\hsize=")
+            .map(|(i, _)| {
+                let rest = &spec[i + "\\hsize=".len()..];
+                rest[..rest.find('\\').unwrap()].parse().unwrap()
+            })
+            .collect();
+        let n_x = spec.matches('X').count();
+        assert_eq!(weights.len(), n_x, "{spec}");
+        // Every column's share clears that column's own unbreakable
+        // unit plus its padding — including `Fluorescent`, 1.76cm at
+        // `\small`, which the p90 ratio alone would have starved.
+        let worst_of = |c: usize| {
+            rows.iter()
+                .enumerate()
+                .filter_map(|(i, r)| r.get(c).map(|s| cell_worst_cm(s) * row_weight(i)))
+                .fold(0.0f64, f64::max)
+        };
+        for (c, w) in weights.iter().enumerate() {
+            let share = w * span / n_x as f64;
+            let need = worst_of(c) + 2.0 * TableLevel::Fit.pad_cm();
+            assert!(share >= need - 1e-9, "col {c}: {share}cm for {need}cm in {spec}");
+        }
+        assert!(weights[0] * span / n_x as f64 >= 1.76, "narrow prose column kept its width: {spec}");
+    }
+
+    /// The gate: a table that only passes through its declared shape
+    /// keeps the plain all-`X` spec byte for byte (principle 1); the
+    /// derived spec is what `compact_tables` (ikat sizing the table)
+    /// buys.
+    #[test]
+    fn content_spec_follows_the_table_opt_in() {
+        let rows = [
+            "| Method | Affinity |".to_string(),
+            "|---|---|".to_string(),
+            "| Coupled | $K_{\\text{M}} = 0.95$ |".to_string(),
+        ];
+        let (plain, _, _) = block(&rows, "C.", Span::Column, Pos::Top, None, false, false);
+        assert!(plain.contains("{\\columnwidth}{XX}"), "untouched table: {plain}");
+        let (derived, _, _) = block(&rows, "C.", Span::Column, Pos::Top, None, true, false);
+        assert!(derived.contains("\\raggedright"), "sized table: {derived}");
+    }
+
+    /// An explicit `table_specs` entry wins over the derived spec; one
+    /// with no X cannot fill the span and says so.
+    #[test]
+    fn explicit_spec_wins_and_warns_without_x() {
+        let rows = ["| A | B |".to_string(), "| 1 | 2 |".to_string()];
+        let mut notes = Vec::new();
+        let (got, _) = table_block(
+            &rows, "C.", None, Some("Xcl"), Span::Column, Pos::Top, true, None,
+            TableFit::default(), false, 7.0, false, &mut notes, 4,
+        )
+        .unwrap();
+        assert!(got.contains("{Xcl}"), "{got}");
+        assert!(notes.is_empty(), "no warning for a filling spec: {notes:?}");
+        let mut notes = Vec::new();
+        let (got, _) = table_block(
+            &rows, "C.", None, Some("ll"), Span::Column, Pos::Top, true, None,
+            TableFit::default(), false, 7.0, false, &mut notes, 4,
+        )
+        .unwrap();
+        assert!(got.contains("{ll}"), "{got}");
+        assert!(
+            notes.iter().any(|n| n.contains("has no X column") && n.contains("natural width")),
+            "under-filled span is reported: {notes:?}"
+        );
     }
 
     #[test]
