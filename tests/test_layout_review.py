@@ -216,11 +216,6 @@ def test_i05_notes_match_the_output(tmp_path, capsys):
     assert "compact_tables = true to take a landscape page" not in report
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="I-07: the content spec is gated on [tables] compact_tables so the "
-    "showcase paper stays byte-identical (PLAN-LAYOUT L3, principle 1)",
-)
 def test_i07_table_columns_are_weighted_and_ragged(tmp_path):
     code, out = build(tmp_path, "one", pdf=False)
     assert code == 0

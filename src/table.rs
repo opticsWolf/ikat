@@ -637,9 +637,12 @@ fn content_spec(rows: &[Vec<String>], ncols: usize, span_cm: f64, level: TableLe
     let sum_need: f64 = run.iter().map(|c| need[*c]).sum();
     if sum_need >= avail || sum_t <= 0.0 {
         // No allocation clears every floor: the cells overflow this
-        // span whatever the spec says. Keep the plain ratio.
+        // span whatever the spec says (the ladder, not the spec, is
+        // what has to widen the table). Split equally — the plain
+        // all-`X` geometry — so the spec can never be narrower than
+        // the table that fits today.
         for c in &run {
-            share[*c] = avail * target[*c] / sum_t;
+            share[*c] = avail / n_x as f64;
         }
     } else {
         let mut rest = run.clone();
@@ -700,20 +703,17 @@ fn content_spec(rows: &[Vec<String>], ncols: usize, span_cm: f64, level: TableLe
     out
 }
 
-/// Tables ikat sizes itself take the content-derived spec; an
-/// explicit `table_specs` entry always wins (I-07).
+/// Every table ikat sizes takes the content-derived spec; an explicit
+/// `table_specs` entry always wins (I-07).
 ///
-/// "Sizes itself" is the manuscript-level table opt-in: with
-/// `compact_tables` the weaver is already choosing the font, the
-/// padding and the span, so it chooses the column widths too. A table
-/// that only passes through the declared shape keeps the plain
-/// all-`X` spec byte for byte — that is what keeps the frozen showcase
-/// paper (IEEEtran, `compact_tables` off) identical, and what the
-/// planner's L3 note ("tables that set fine today stay byte-identical")
-/// asks for: an all-`X` spec is exactly as wide as the span, so it
-/// wastes room but never overflows.
-fn uses_content_spec(compact: bool, spec: Option<&str>) -> bool {
-    spec.is_none() && compact
+/// "Sizes" is any table whose column spec ikat writes — i.e. every
+/// table in the document that no `table_specs` entry claims. The spec
+/// is still exactly as wide as the span (tabularx fills it), only the
+/// split between the columns and their justification change, which is
+/// what I-07 is about: an equal all-`X` spec spends a prose column's
+/// room on a one-digit column and stretches the gaps it leaves.
+fn uses_content_spec(spec: Option<&str>) -> bool {
+    spec.is_none()
 }
 
 /// Ruler weight of row `i`: the header (row 0) is bold.
@@ -1328,7 +1328,7 @@ pub fn table_block(
             }
             Some(s.to_string())
         }
-        None if uses_content_spec(compact, spec) => {
+        None if uses_content_spec(spec) => {
             Some(content_spec(out, n, shape.span_cm(&fit), level))
         }
         None => None,
@@ -1646,7 +1646,10 @@ mod tests {
         let rows = ["| A | B |".to_string(), "|--|--|".to_string(), "| `x_y` | 3 |".to_string()];
         let (got, needs, _) = block(&rows, "Cap.", Span::Column, Pos::Top, None, false, false);
         assert!(got.contains("\\begin{table}[t]"));
-        assert!(got.contains("\\begin{tabularx}{\\columnwidth}{XX}"));
+        // I-07: ragged X columns derived from the cells; both columns
+        // are short, so both keep an X and the span still fills.
+        assert!(got.contains("\\begin{tabularx}{\\columnwidth}{>{\\raggedright\\arraybackslash"), "{got}");
+        assert_eq!(got.matches("}X").count(), 2, "{got}");
         assert!(got.contains("\\textbf{A} & \\textbf{B} \\\\"));
         assert!(got.contains("\\texttt{x\\_y} & 3 \\\\"));
         assert_eq!(needs, FloatNeeds::none());
@@ -1657,7 +1660,7 @@ mod tests {
         let rows = ["| A |".to_string()];
         let (got, needs, _) = block(&rows, "C.", Span::Wide, Pos::Barrier, Some("0.8"), false, false);
         assert!(got.contains("\\FloatBarrier\n\\begin{table*}[t]"));
-        assert!(got.contains("\\begin{tabularx}{0.8\\textwidth}{X}"));
+        assert!(got.contains("\\begin{tabularx}{0.8\\textwidth}{>{\\raggedright\\arraybackslash}X}"));
         assert!(needs.barrier);
     }
 
@@ -1984,7 +1987,12 @@ mod tests {
         let rows = ["| A | B |".to_string(), "|--|--|".to_string(), "| 1 | 2 |".to_string()];
         let (got, needs, _) = block(&rows, "Cap.", Span::Column, Pos::Force, None, false, true);
         assert!(got.contains("\\begin{table}[H]"), "column float: {got}");
-        assert!(got.contains("\\begin{tabularx}{\\columnwidth}{XX}"), "within the column: {got}");
+        assert!(
+            got.contains(
+                "\\begin{tabularx}{\\columnwidth}{>{\\raggedright\\arraybackslash}X>{\\raggedright\\arraybackslash}X}"
+            ),
+            "within the column: {got}"
+        );
         assert!(!got.contains("table*"), "no wider than needed: {got}");
         assert!(needs.float_h);
     }
@@ -2247,21 +2255,45 @@ mod tests {
         assert!(weights[0] * span / n_x as f64 >= 1.76, "narrow prose column kept its width: {spec}");
     }
 
+    /// When the floors cannot all be paid the table overflows whatever
+    /// the spec says — then the spec must not make it worse: equal X
+    /// columns (the plain geometry) plus whatever `l`/`c` the cells
+    /// allow.
+    #[test]
+    fn overfull_table_keeps_the_equal_split() {
+        // Three long words in a 3-column span far too narrow for them.
+        let rows: Vec<Vec<String>> = [
+            "| Throughput | Backpressure | Checkpointing |",
+            "| Throughput | Backpressure | Checkpointing |",
+        ]
+        .iter()
+        .map(|r| split_row(r))
+        .collect();
+        let spec = content_spec(&rows, 3, 3.9, TableLevel::Fit);
+        // Weight 1.00 is the plain X share, so no `\hsize` is written.
+        assert!(!spec.contains("hsize"), "equal split kept: {spec}");
+        assert_eq!(spec.matches("raggedright").count(), 3, "{spec}");
+    }
+
     /// The gate: a table that only passes through its declared shape
     /// keeps the plain all-`X` spec byte for byte (principle 1); the
     /// derived spec is what `compact_tables` (ikat sizing the table)
     /// buys.
     #[test]
-    fn content_spec_follows_the_table_opt_in() {
+    fn content_spec_is_the_default_for_every_table() {
+        // I-07 (option B): the derived spec is the default, not the
+        // `compact_tables` payload — a table the ladder never touched
+        // gets it too.
         let rows = [
             "| Method | Affinity |".to_string(),
             "|---|---|".to_string(),
             "| Coupled | $K_{\\text{M}} = 0.95$ |".to_string(),
         ];
         let (plain, _, _) = block(&rows, "C.", Span::Column, Pos::Top, None, false, false);
-        assert!(plain.contains("{\\columnwidth}{XX}"), "untouched table: {plain}");
-        let (derived, _, _) = block(&rows, "C.", Span::Column, Pos::Top, None, true, false);
-        assert!(derived.contains("\\raggedright"), "sized table: {derived}");
+        assert!(plain.contains("\\raggedright"), "derived by default: {plain}");
+        assert!(!plain.contains("{\\columnwidth}{XX}"), "not the plain all-X spec: {plain}");
+        let (knob, _, _) = block(&rows, "C.", Span::Column, Pos::Top, None, true, false);
+        assert!(knob.contains("\\raggedright"), "same spec with the knob: {knob}");
     }
 
     /// An explicit `table_specs` entry wins over the derived spec; one

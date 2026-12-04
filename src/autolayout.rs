@@ -864,14 +864,16 @@ pub fn suggest_layout(
                     let raw_worst = worst_token_cm(&data);
                     let cur_wide = span == "wide";
                     let on = cfg.tables.compact_tables;
-                    // Same geometry the weaver builds, from the same
-                    // policy, so a suggestion never names a span the
-                    // output will not take.
+                    // Same geometry the weaver builds (`Config::geometry`,
+                    // i.e. the document's own page after I-02), so a
+                    // suggestion never names a span the output will not
+                    // take.
+                    let geo = cfg.geometry();
                     let fit = TableFit {
-                        col_cm: p.column_cm,
-                        text_cm: p.textwidth_cm,
-                        textheight_cm: p.textheight_cm,
-                        columns: cfg.document.columns,
+                        col_cm: geo.column_cm,
+                        text_cm: geo.textwidth_cm,
+                        textheight_cm: geo.textheight_cm,
+                        columns: geo.columns,
                         arraystretch: cfg.tables.arraystretch,
                         landscape: cfg.tables.landscape,
                         span_steps: cfg.tables.span_steps,
