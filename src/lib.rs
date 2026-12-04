@@ -731,6 +731,27 @@ fn cli_main(argv: Vec<String>) -> i32 {
     cli::run_with(argv, &mut PyIo)
 }
 
+/// The pdfium library's file name on this platform (`pdfium.dll`,
+/// `libpdfium.so`, `libpdfium.dylib`).
+///
+/// For the two Python hosts that wire the bundled copy into the lookup
+/// (`ikat.render` passes its package directory; `ikat.cli` hands the same
+/// directory over as `IKAT_PDFIUM`), so neither has to keep its own copy of
+/// the platform vocabulary.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn pdfium_library_name() -> &'static str {
+    render::library_file_name()
+}
+
+/// The `vendor/pdfium/<platform>/` directory name on this platform
+/// (`win-x64`, `linux-arm64`, …), for the same hosts.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn pdfium_platform_dir() -> &'static str {
+    render::platform_dir()
+}
+
 /// The clap argument tree as JSON: what `ikat.cli.build_parser()`
 /// renders into its argparse view (the R0 help fixture and the skill
 /// drift tests read argparse internals, so the shape has to match).
@@ -1010,6 +1031,10 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(texenv_probe, m)?)?;
     m.add_function(wrap_pyfunction!(texenv_check, m)?)?;
     m.add_function(wrap_pyfunction!(texenv_ensure, m)?)?;
+    // The platform's pdfium names, so the Python hosts wire the bundled
+    // library into the lookup without a second copy of the vocabulary.
+    m.add_function(wrap_pyfunction!(pdfium_library_name, m)?)?;
+    m.add_function(wrap_pyfunction!(pdfium_platform_dir, m)?)?;
     // Stage P2: the pdfium render surface (`render` feature; the wheel and
     // `maturin develop` build it, a Python-only test build does not).
     #[cfg(feature = "render")]

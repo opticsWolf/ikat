@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 import ikat
+from ikat import _core
 
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE / "fixtures" / "render" / "three-pages.pdf"
@@ -30,9 +31,6 @@ LIBRARY = (
     if sys.platform == "win32"
     else "libpdfium.dylib" if sys.platform == "darwin" else "libpdfium.so"
 )
-
-#: Step 5 of the lookup: a source checkout's own copy.
-VENDOR = HERE.parent / "vendor" / "pdfium"
 
 
 def png_size(path):
@@ -123,6 +121,37 @@ def test_parse_page_spec_is_one_based_and_keeps_order():
         ikat.parse_page_spec("0", 3)
 
 
+def test_the_console_script_hands_its_bundled_library_over(tmp_path, monkeypatch):
+    """`ikat render` from a wheel finds the copy the wheel bundles.
+
+    The Rust lookup's step 4 is the installed package directory, which
+    `ikat.render` passes explicitly; the console script is the other host of
+    the same `cli::run` and hands the same directory over as `IKAT_PDFIUM`.
+    """
+    from ikat import cli
+
+    library = tmp_path / _core.pdfium_library_name()
+    library.write_bytes(b"placeholder")
+    monkeypatch.delenv("IKAT_PDFIUM", raising=False)
+
+    assert cli._bundled_library(tmp_path) == str(library)
+    cli._bundled_pdfium(tmp_path)
+    assert os.environ["IKAT_PDFIUM"] == str(library)
+
+    # An environment that already names a library wins.
+    monkeypatch.setenv("IKAT_PDFIUM", "/already/decided")
+    cli._bundled_pdfium(tmp_path)
+    assert os.environ["IKAT_PDFIUM"] == "/already/decided"
+
+    # No bundled copy (an editable or sdist install): leave it alone.
+    monkeypatch.delenv("IKAT_PDFIUM")
+    empty = tmp_path / "no-library"
+    empty.mkdir()
+    assert cli._bundled_library(empty) is None
+    cli._bundled_pdfium(empty)
+    assert "IKAT_PDFIUM" not in os.environ
+
+
 def test_pdfium_not_found_is_importable_from_both_names():
     from ikat import _core, render
 
@@ -133,10 +162,15 @@ def test_pdfium_not_found_is_importable_from_both_names():
 
 
 def run_isolated(code, cwd):
-    """Run `code` in a fresh interpreter with no IKAT_PDFIUM.
+    """Run `code` in a fresh interpreter that names no pdfium at all.
 
     A subprocess is the only way to see a *failed* lookup: this process has
-    already bound the library, and pdfium binds once per process.
+    already bound the library and pdfium binds once per process. `IKAT_PDFIUM`
+    is dropped from the child's environment, which is what the suite's
+    `conftest.py` sets for the tests that *do* want a library; nothing else has
+    to be hidden, because since the P2 hardening the lookup has no
+    source-checkout step in a release build and never looks at the working
+    directory.
     """
     env = {name: value for name, value in os.environ.items() if name != "IKAT_PDFIUM"}
     return subprocess.run(
@@ -144,28 +178,15 @@ def run_isolated(code, cwd):
     )
 
 
-@pytest.fixture()
-def source_pdfium_hidden():
-    """Park the source checkout's `vendor/pdfium/` for one test.
+def test_an_empty_pdfium_directory_is_pdfium_not_found(tmp_path):
+    """Nothing else has to be hidden: the lookup has no cwd step.
 
-    `docs/PLAN-RENDER.md` §4's step 5 bakes `CARGO_MANIFEST_DIR` in at build
-    time, so in a source checkout some library is always reachable and an empty
-    `pdfium=` directory would quietly fall through to it. Hiding the tree is the
-    only way the "not found" branch is reachable from Python in this checkout;
-    it is restored even when the test fails.
+    Runs in a subprocess with `IKAT_PDFIUM` dropped from its environment (the
+    suite's `conftest.py` sets it for this process), so the only implicit
+    candidates left are the executable's directory and this package directory.
+    A *wheel build* fetches pdfium into `python/ikat/`, so run the suite from a
+    tree that has `vendor/pdfium/` only.
     """
-    if not VENDOR.is_dir():
-        yield  # nothing to hide: the lookup already misses
-        return
-    parked = VENDOR.with_name("pdfium-parked-for-test")
-    VENDOR.rename(parked)
-    try:
-        yield
-    finally:
-        parked.rename(VENDOR)
-
-
-def test_an_empty_pdfium_directory_is_pdfium_not_found(tmp_path, source_pdfium_hidden):
     empty = tmp_path / "no-library-here"
     empty.mkdir()
     code = f"""

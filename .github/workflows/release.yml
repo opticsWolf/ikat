@@ -78,6 +78,10 @@ jobs:
           assert written[0].is_file(), written
           assert pathlib.Path(ikat.render.__file__).parent.is_dir()
           PY
+          # The console script is the other host of the same CLI, and it hands
+          # the bundled library over itself (ikat/cli.py `_bundled_pdfium`).
+          "$BIN/ikat" render "$OLDPWD/tests/fixtures/render/three-pages.pdf" -o console-out --pages 1
+          test -f console-out/three-pages-p1.png
       - name: Drop the bundled library before the sdist
         # The sdist is source: shipping one platform's binary in it would bloat
         # it and pick a winner. The sdist build fetches nothing on its own.
@@ -135,10 +139,13 @@ jobs:
         run: |
           BIN=target/release/ikat
           [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          # Stage P2: a release build's lookup has no source-checkout step, so
+          # the library the archive ships goes next to the binary first — that
+          # is lookup step 3, the same place the extracted zip gives a user.
+          cp vendor/pdfium/"$PLATFORM"/* target/release/
           "$BIN" version
           "$BIN" templates | head -3
           "$BIN" help | grep -q '^  mcp'
-          # Stage P2: render one page of the committed three-page fixture.
           rm -rf out
           "$BIN" render tests/fixtures/render/three-pages.pdf -o out --pages 1
           test -f out/three-pages-p1.png

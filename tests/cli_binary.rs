@@ -53,16 +53,37 @@ fn sandbox(tag: &str) -> Sandbox {
     Sandbox::new(tag)
 }
 
+/// `vendor/pdfium/<platform>/` in this checkout, once
+/// `scripts/fetch_pdfium.py` has run there.
+///
+/// The pdfium lookup's source-checkout step is a **debug**-build convenience
+/// (`src/render.rs`), and stage P2's hardening removed the current-directory
+/// walk entirely, so the spawned binary is handed the library explicitly
+/// instead of relying on where it happens to be built or run.
+fn pdfium_dir() -> Option<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("vendor")
+        .join("pdfium")
+        .join(_core::render::platform_dir());
+    dir.join(_core::render::library_file_name())
+        .is_file()
+        .then_some(dir)
+}
+
 /// Run the binary with nothing a Python could hide behind.
 fn ikat(args: &[&str]) -> Output {
-    Command::new(IKAT)
+    let mut command = Command::new(IKAT);
+    command
         .args(args)
         .env("PATH", "")
         .env_remove("PYTHONHOME")
         .env_remove("PYTHONPATH")
         .env_remove("VIRTUAL_ENV")
-        .output()
-        .expect("run the ikat binary")
+        .env_remove("IKAT_PDFIUM");
+    if let Some(dir) = pdfium_dir() {
+        command.env("IKAT_PDFIUM", dir);
+    }
+    command.output().expect("run the ikat binary")
 }
 
 fn stdout_of(output: &Output) -> String {
