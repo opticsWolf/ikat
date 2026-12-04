@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+from pathlib import Path
 
 from . import _core
 
@@ -149,9 +151,43 @@ def _configure_utf8_stdio() -> None:
             continue
 
 
+#: The installed package directory: a wheel keeps its pdfium copy here.
+PACKAGE_DIR = Path(__file__).resolve().parent
+
+
+def _bundled_library(package_dir: Path) -> str | None:
+    """The bundled pdfium in `package_dir`, or `None` when there is none."""
+    library = package_dir / _core.pdfium_library_name()
+    return str(library) if library.is_file() else None
+
+
+def _bundled_pdfium(package_dir: Path | None = None) -> None:
+    """Hand the wheel's own pdfium to the Rust lookup, as `IKAT_PDFIUM`.
+
+    `src/render.rs` searches, in order: `--pdfium`, `IKAT_PDFIUM`, the
+    executable's directory, the *installed `ikat` package directory* — where a
+    wheel keeps the library it bundles — then in debug builds the source
+    checkout's `vendor/pdfium/<platform>/`. `ikat.render` passes that package
+    directory explicitly (it is the Python API's own call); the console script
+    is the other host of the same `cli::run`, and `IKAT_PDFIUM` is the one seam
+    a Python host has into the Rust lookup. The current directory is never
+    searched, so none of this can be satisfied by wherever the user happens to
+    be standing.
+
+    An environment that already names a library wins, and an editable or sdist
+    install (no bundled copy) leaves it alone.
+    """
+    if os.environ.get("IKAT_PDFIUM"):
+        return
+    library = _bundled_library(package_dir or PACKAGE_DIR)
+    if library is not None:
+        os.environ["IKAT_PDFIUM"] = library
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI; the exit code is `cli::run`'s (0/1/2)."""
     _configure_utf8_stdio()
+    _bundled_pdfium()
     args = list(sys.argv[1:] if argv is None else argv)
     # `help` text stays argparse-worded for pip users (the R0 fixture).
     if args and args[0] == "help":

@@ -731,6 +731,27 @@ fn cli_main(argv: Vec<String>) -> i32 {
     cli::run_with(argv, &mut PyIo)
 }
 
+/// The pdfium library's file name on this platform (`pdfium.dll`,
+/// `libpdfium.so`, `libpdfium.dylib`).
+///
+/// For the two Python hosts that wire the bundled copy into the lookup
+/// (`ikat.render` passes its package directory; `ikat.cli` hands the same
+/// directory over as `IKAT_PDFIUM`), so neither has to keep its own copy of
+/// the platform vocabulary.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn pdfium_library_name() -> &'static str {
+    render::library_file_name()
+}
+
+/// The `vendor/pdfium/<platform>/` directory name on this platform
+/// (`win-x64`, `linux-arm64`, …), for the same hosts.
+#[cfg(feature = "python")]
+#[pyfunction]
+fn pdfium_platform_dir() -> &'static str {
+    render::platform_dir()
+}
+
 /// The clap argument tree as JSON: what `ikat.cli.build_parser()`
 /// renders into its argparse view (the R0 help fixture and the skill
 /// drift tests read argparse internals, so the shape has to match).
@@ -778,6 +799,162 @@ fn llm_tool_definitions() -> String {
 fn call_tool(name: &str, args_json: &str) -> PyResult<String> {
     registry::call_tool(name, args_json)
         .map_err(|error| error.kind().to_pyerr(error.text()))
+}
+
+// ────────────────────────────────────────────────────────────────
+// PDF render surface (stage P2 of docs/PLAN-RENDER.md)
+// ────────────────────────────────────────────────────────────────
+
+#[cfg(all(feature = "python", feature = "render"))]
+use std::path::{Path, PathBuf};
+
+/// `render::RenderError` as the Python class [`crate::error::ErrorKind`] names
+/// for it, message intact.
+#[cfg(all(feature = "python", feature = "render"))]
+fn render_err(error: render::RenderError) -> PyErr {
+    error.kind().to_pyerr(error.to_string())
+}
+
+/// A `ValueError` carrying the renderer's own text.
+#[cfg(all(feature = "python", feature = "render"))]
+fn render_data_err(message: String) -> PyErr {
+    crate::error::ErrorKind::Data.to_pyerr(message)
+}
+
+/// `pages` as 1-based numbers: a `--pages` spec string, resolved against the
+/// PDF's own page count (which needs pdfium), or an iterable of ints passed
+/// through — the renderer checks the range and keeps duplicates.
+#[cfg(all(feature = "python", feature = "render"))]
+fn pages_argument(
+    pdf: &Path,
+    pages: Option<&Bound<'_, PyAny>>,
+    pdfium: Option<&Path>,
+    extra_dirs: &[&Path],
+) -> PyResult<Option<Vec<u16>>> {
+    let Some(pages) = pages.filter(|value| !value.is_none()) else {
+        return Ok(None);
+    };
+    if let Ok(spec) = pages.extract::<String>() {
+        if spec.trim().eq_ignore_ascii_case("all") {
+            return Ok(None);
+        }
+        let page_count =
+            render::document_page_count(pdf, pdfium, extra_dirs).map_err(render_err)?;
+        return render::parse_page_spec(&spec, page_count)
+            .map(Some)
+            .map_err(render_data_err);
+    }
+    let mut numbers = Vec::new();
+    for item in pages.try_iter().map_err(|_| {
+        pyo3::exceptions::PyTypeError::new_err(
+            "pages must be a spec string ('1,3-5', 'all') or an iterable of page numbers",
+        )
+    })? {
+        let number = item?.extract::<u16>().map_err(|_| {
+            pyo3::exceptions::PyTypeError::new_err("page numbers must be ints, 1-based")
+        })?;
+        numbers.push(number);
+    }
+    Ok(Some(numbers))
+}
+
+/// Each selected page as its own image file (`ikat render`), in selection
+/// order: `<stem>-p<NN>.<ext>` inside `out_dir` (created; default
+/// `<pdf dir>/<stem>-pages/`).
+///
+/// `pages` is a `--pages` spec string or an iterable of 1-based ints, `fmt`
+/// is `png`, `webp` or `jpg`, and `dpi`/`width` are mutually exclusive ways to
+/// pick the pixel size. `pdfium` is a library file or the directory holding
+/// it; `pdfium_dirs` are extra directories the lookup checks after
+/// `IKAT_PDFIUM` and the executable's own directory — `ikat.render` passes the
+/// installed package directory, which is where a wheel keeps its library.
+///
+/// pdfium binds **once per process** (the first library found wins), so later
+/// calls cannot switch it.
+#[cfg(all(feature = "python", feature = "render"))]
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (pdf, out_dir=None, pages=None, fmt="png", dpi=None, width=None, quality=90, pdfium=None, pdfium_dirs=None))]
+fn render_pages(
+    pdf: PathBuf,
+    out_dir: Option<PathBuf>,
+    pages: Option<&Bound<'_, PyAny>>,
+    fmt: &str,
+    dpi: Option<u32>,
+    width: Option<u32>,
+    quality: u8,
+    pdfium: Option<PathBuf>,
+    pdfium_dirs: Option<Vec<PathBuf>>,
+) -> PyResult<Vec<PathBuf>> {
+    let dirs = pdfium_dirs.unwrap_or_default();
+    let dirs: Vec<&Path> = dirs.iter().map(|dir| dir.as_path()).collect();
+    let format = render::Format::parse(fmt).map_err(render_data_err)?;
+    let pages = pages_argument(&pdf, pages, pdfium.as_deref(), &dirs)?;
+    let opts = render::RenderOpts {
+        pages,
+        format,
+        // The documented default; a fixed width replaces it.
+        dpi: dpi.or(if width.is_some() { None } else { Some(150) }),
+        width,
+        quality,
+        out_dir,
+        pdfium,
+    };
+    render::render_pages_with(&pdf, &opts, &dirs).map_err(render_err)
+}
+
+/// The selected pages tiled onto overview sheets (`ikat overview`), one file
+/// per sheet — or one vector N-up PDF with a page per sheet for `fmt="pdf"`.
+///
+/// `pages`/`pdfium`/`pdfium_dirs` mean what they mean in [`render_pages`];
+/// `per_sheet` splits the selection into sheets of that many pages (default:
+/// all of them on one sheet) and `cols` fixes the grid width (default
+/// `ceil(sqrt(per_sheet))`).
+#[cfg(all(feature = "python", feature = "render"))]
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (pdf, out=None, pages=None, per_sheet=None, cols=None, fmt="png", tile_width=400, gap=16, background="white", quality=90, pdfium=None, pdfium_dirs=None))]
+fn render_overview(
+    pdf: PathBuf,
+    out: Option<PathBuf>,
+    pages: Option<&Bound<'_, PyAny>>,
+    per_sheet: Option<u16>,
+    cols: Option<u16>,
+    fmt: &str,
+    tile_width: u32,
+    gap: u32,
+    background: &str,
+    quality: u8,
+    pdfium: Option<PathBuf>,
+    pdfium_dirs: Option<Vec<PathBuf>>,
+) -> PyResult<Vec<PathBuf>> {
+    let dirs = pdfium_dirs.unwrap_or_default();
+    let dirs: Vec<&Path> = dirs.iter().map(|dir| dir.as_path()).collect();
+    let format = render::Format::parse(fmt).map_err(render_data_err)?;
+    let background = render::Background::parse(background).map_err(render_data_err)?;
+    let pages = pages_argument(&pdf, pages, pdfium.as_deref(), &dirs)?;
+    let opts = render::OverviewOpts {
+        pages,
+        per_sheet,
+        cols,
+        format,
+        tile_width,
+        gap,
+        background,
+        quality,
+        out,
+        pdfium,
+    };
+    render::render_overview_with(&pdf, &opts, &dirs).map_err(render_err)
+}
+
+/// The 1-based page numbers of a `--pages` spec, in the order given
+/// (`ikat.parse_page_spec`). `page_count` is the PDF's own page count, which
+/// decides `N-`, `-M` and the out-of-range check.
+#[cfg(all(feature = "python", feature = "render"))]
+#[pyfunction]
+fn parse_page_spec(spec: &str, page_count: u16) -> PyResult<Vec<u16>> {
+    render::parse_page_spec(spec, page_count).map_err(render_data_err)
 }
 
 /// ikat core (Rust): mermaid→TikZ, data→pgfplots, document config.
@@ -840,6 +1017,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // re-exported by `python/ikat/compile.py` and `python/ikat/skills/`.
     m.add("CompileError", m.py().get_type::<crate::error::CompileError>())?;
     m.add("SkillNotFound", m.py().get_type::<crate::error::SkillNotFound>())?;
+    // Stage P2: pdfium's failure class and the three render entry points.
+    m.add("PdfiumNotFound", m.py().get_type::<crate::error::PdfiumNotFound>())?;
     m.add_function(wrap_pyfunction!(build_from_paths, m)?)?;
     m.add_function(wrap_pyfunction!(read_template, m)?)?;
     m.add_function(wrap_pyfunction!(read_skeleton, m)?)?;
@@ -852,6 +1031,18 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(texenv_probe, m)?)?;
     m.add_function(wrap_pyfunction!(texenv_check, m)?)?;
     m.add_function(wrap_pyfunction!(texenv_ensure, m)?)?;
+    // The platform's pdfium names, so the Python hosts wire the bundled
+    // library into the lookup without a second copy of the vocabulary.
+    m.add_function(wrap_pyfunction!(pdfium_library_name, m)?)?;
+    m.add_function(wrap_pyfunction!(pdfium_platform_dir, m)?)?;
+    // Stage P2: the pdfium render surface (`render` feature; the wheel and
+    // `maturin develop` build it, a Python-only test build does not).
+    #[cfg(feature = "render")]
+    {
+        m.add_function(wrap_pyfunction!(render_pages, m)?)?;
+        m.add_function(wrap_pyfunction!(render_overview, m)?)?;
+        m.add_function(wrap_pyfunction!(parse_page_spec, m)?)?;
+    }
     // Stage R4: the CLI, the same `cli::run` the native binary calls.
     #[cfg(all(feature = "python", feature = "cli"))]
     {

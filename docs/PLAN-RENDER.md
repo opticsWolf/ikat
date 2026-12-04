@@ -122,17 +122,28 @@ pdfium is a C++ library; ikat loads it at run time. Binaries come from
 for all platforms (`PDFIUM_VERSION` in `scripts/fetch_pdfium.py`, with
 the per-archive sha256).
 
-Lookup order (first hit wins):
+Lookup order (first hit wins), hardened in P2 after review — see
+"Untrusted search path" below:
 1. `--pdfium PATH` / `pdfium=` argument (file or directory)
 2. `IKAT_PDFIUM` environment variable (file or directory)
 3. the directory of the running executable (native binary release zip)
 4. the installed `ikat` package directory (wheels bundle it there)
-5. `vendor/pdfium/<platform>/` in a source checkout
-6. the system library search path
+5. **debug builds only** (`cfg(debug_assertions)`):
+   `<CARGO_MANIFEST_DIR>/vendor/pdfium/<platform>/` — that one
+   directory, no ancestor walk
+6. **Linux only** (`cfg(target_os = "linux")`): pdfium's own system
+   library search. Windows and macOS have no system fallback.
+
+The current directory is **never** searched, in any build, and release
+builds compile step 5 out entirely: a build machine's directory is not
+somewhere a user's process should load code from.
 
 Not found → `PdfiumNotFound`: "pdfium library not found (looked in:
-…); set IKAT_PDFIUM or pass --pdfium, or run `python
-scripts/fetch_pdfium.py` in a source checkout".
+…); set IKAT_PDFIUM or pass --pdfium; in a source checkout run
+`python scripts/fetch_pdfium.py` and set IKAT_PDFIUM to
+vendor/pdfium/<platform>, or `python scripts/fetch_pdfium.py --dest
+python/ikat` for an editable install". The message lists only the
+places actually searched (the system path line appears on Linux only).
 
 - **`scripts/fetch_pdfium.py`**: downloads + verifies the pinned
   archive for this (or a given) platform into `vendor/pdfium/<plat>/`
@@ -143,8 +154,27 @@ scripts/fetch_pdfium.py` in a source checkout".
   grows by about 5 MB per platform.
 - **Native binary assets**: the release zip/tarball carries the
   library next to `ikat(.exe)` plus the LICENSE.
-- `maturin develop` (local): `features = ["python", "cli", "render"]`;
-  the dev runs `fetch_pdfium.py` once, lookup step 5 finds it.
+- `maturin develop` (local): `features = ["python", "cli", "render"]`.
+  `maturin develop --release` has no step 5, so the dev runs
+  `fetch_pdfium.py` once and exports `IKAT_PDFIUM=vendor/pdfium/<platform>`
+  (or builds from the wheel layout: `--dest python/ikat`). A *debug*
+  `maturin develop` / `cargo test` still finds the checkout on its own.
+  `tests/conftest.py` exports `IKAT_PDFIUM` for the pytest suite and
+  fails, rather than skips, when the library is absent.
+
+### Untrusted search path (P2 fix, CVE-class CWE-427)
+
+The first draft of this section walked the current directory and its
+ancestors for `vendor/pdfium/<platform>/` and kept
+`Pdfium::bind_to_system_library()` everywhere. That is a DLL-planting
+hole: `ikat render x.pdf` inside a downloaded repo or archive would
+load and execute `<that dir>/vendor/pdfium/<platform>/pdfium.dll`, the
+`CARGO_MANIFEST_DIR` root baked into release artifacts named a CI build
+path that may be creatable on a user machine, and Windows' `LoadLibrary`
+search order (and macOS `dlopen` fallbacks) include the current
+directory. The hardened rules above close all three: no implicit
+directory ever comes from where the process was started, step 5 is one
+debug-only fixed path, and the system search runs on Linux only.
 
 ## 5. Stages (Vibe workers, sequential)
 

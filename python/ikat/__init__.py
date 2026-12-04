@@ -2,10 +2,11 @@
 
 The Rust core (`ikat._core`, built with maturin) owns the model, the
 text layer, host I/O, the CLI, the tool registry and the MCP server;
-this package is the binding — a re-export list plus the three pieces
+this package is the binding — a re-export list plus the four pieces
 that are genuinely Python's: the console-script shim (`ikat.cli`), the
-FastMCP transport glue (`ikat.mcp_server`) and the harness directories
-the skill installer writes into (`ikat.skills.default_destinations`).
+FastMCP transport glue (`ikat.mcp_server`), the harness directories the
+skill installer writes into (`ikat.skills.default_destinations`) and the
+PDF render signatures with their pdfium search directory (`ikat.render`).
 
 Import paths that predate the port (`ikat.compile`, `ikat.document`,
 `ikat.layout`, `ikat.pipeline`, `ikat.preset`, `ikat.standalone`,
@@ -42,6 +43,7 @@ from .layout import apply as apply_layout
 from .layout import report as layout_report
 from .layout import suggest as suggest_layout
 from .preset import load_preset
+from .render import PdfiumNotFound, parse_page_spec, render_overview, render_pages
 from .standalone import compile_standalone, fence_to_tikz, wrap_standalone
 from .pipeline import (
     Element,
@@ -60,6 +62,7 @@ __all__ = [
     "BuildSpec",
     "DiagramEntry",
     "Element",
+    "PdfiumNotFound",
     "barchart_to_tikz",
     "bib_keys",
     "bib_safe",
@@ -84,10 +87,13 @@ __all__ = [
     "load_preset",
     "package_needs",
     "parse_config",
+    "parse_page_spec",
     "preset_to_tikz",
     "plots_needed",
     "read_skeleton",
     "read_template",
+    "render_overview",
+    "render_pages",
     "resolve_span",
     "spec_from_dict",
     "template_path",

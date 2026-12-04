@@ -7,12 +7,15 @@ platform uses the same pinned release of `bblanchon/pdfium-binaries`_
 (Apache-2.0/BSD-3), with the archive sha256 pinned below — bump both
 together in one commit.
 
-The archive's library file and ``LICENSE`` land flat in the destination
-directory, which is what the lookup in ``src/render.rs`` expects::
+The archive's library file and pdfium's ``LICENSE`` land flat in the
+destination directory, which is what the lookup in ``src/render.rs`` expects::
 
-    vendor/pdfium/win-x64/pdfium.dll     vendor/pdfium/win-x64/LICENSE
-    vendor/pdfium/linux-x64/libpdfium.so vendor/pdfium/linux-x64/LICENSE
+    vendor/pdfium/win-x64/pdfium.dll      vendor/pdfium/win-x64/pdfium-LICENSE
+    vendor/pdfium/linux-x64/libpdfium.so vendor/pdfium/linux-x64/pdfium-LICENSE
     vendor/pdfium/linux-arm64/...  vendor/pdfium/mac-x64/...  vendor/pdfium/mac-arm64/...
+
+The licence is renamed on the way in: a wheel carries it inside the ``ikat``
+package next to ``_core``, and ``pdfium-LICENSE`` says whose it is.
 
 Usage::
 
@@ -60,6 +63,10 @@ SHA256 = {
     "pdfium-mac-x64.tgz": "8a5193535b80c7215d8932f6647ae5097465b6dba2811602c21e120c2af112b0",
     "pdfium-mac-arm64.tgz": "4939bd935ac83ddc09a3a4f038bc43a19cea1660316a3667f26cb07a070e139d",
 }
+
+#: What pdfium's LICENSE is called on disk: one name, so a wheel or a release
+#: zip carrying it is unambiguous next to ikat's own licences.
+LICENSE_NAME = "pdfium-LICENSE"
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ROOT = REPO_ROOT / "vendor" / "pdfium"
@@ -122,7 +129,7 @@ def unpack(data: bytes, archive: str, library: str, dest: Path) -> Path:
     """Extract the library and LICENSE from the archive into `dest`."""
     dest.mkdir(parents=True, exist_ok=True)
     library_name = Path(library).name
-    wanted = {library: library_name, "LICENSE": "LICENSE"}
+    wanted = {library: library_name, "LICENSE": LICENSE_NAME}
     written = []
     with tempfile.TemporaryDirectory() as scratch:
         tarball = Path(scratch) / archive
@@ -174,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"pdfium {PDFIUM_TAG} ({PDFIUM_VERSION}) -> {library_path}")
     data = download(archive)
     unpack(data, archive, library, dest)
-    licence = dest / "LICENSE"
+    licence = dest / LICENSE_NAME
     if not licence.is_file():
         print(f"warning: {archive} carried no LICENSE", file=sys.stderr)
     size_mb = library_path.stat().st_size / (1024 * 1024)

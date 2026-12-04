@@ -29,12 +29,64 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch pdfium for this platform
+        # Stage P2 (docs/PLAN-RENDER.md §4): pdfium is loaded at run time, so
+        # the wheel carries its platform's library plus pdfium's licence
+        # inside python/ikat/, i.e. next to `_core` in the installed package.
+        # The `include` in pyproject.toml keeps both files in the wheel.
+        shell: bash
+        run: |
+          PY=$(command -v python3 || command -v python)
+          case "$RUNNER_OS-$(uname -m)" in
+            Windows-x86_64) PLATFORM=win-x64 ;;
+            Linux-x86_64)   PLATFORM=linux-x64 ;;
+            Linux-aarch64)  PLATFORM=linux-arm64 ;;
+            Darwin-arm64)   PLATFORM=mac-arm64 ;;
+            Darwin-x86_64)  PLATFORM=mac-x64 ;;
+            *) echo "::error::no pinned pdfium for $RUNNER_OS $(uname -m)"; exit 1 ;;
+          esac
+          "$PY" scripts/fetch_pdfium.py --platform "$PLATFORM" --dest python/ikat
+          ls -l python/ikat
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
           command: build
           args: --release --out dist --find-interpreter
           manylinux: auto
+      - name: Smoke test the wheel
+        # The installed wheel must render a page with no IKAT_PDFIUM set and
+        # no source checkout on sys.path: the bundled library has to answer.
+        shell: bash
+        run: |
+          PY=$(command -v python3 || command -v python)
+          "$PY" -m venv wheel-smoke
+          case "$RUNNER_OS" in
+            Windows) BIN="$PWD/wheel-smoke/Scripts" ;;
+            *)       BIN="$PWD/wheel-smoke/bin" ;;
+          esac
+          "$BIN/python" -m pip install --quiet --only-binary :all: --no-index --find-links dist ikat
+          WORK=$(mktemp -d)
+          cd "$WORK"
+          ROOT="$OLDPWD" "$BIN/python" <<'PY'
+          import os, pathlib
+          import ikat
+          root = pathlib.Path(os.environ["ROOT"])
+          written = ikat.render_pages(root / "tests/fixtures/render/three-pages.pdf",
+                                      out_dir=pathlib.Path("out"), pages="1")
+          print(written)
+          assert written == [pathlib.Path("out/three-pages-p1.png")], written
+          assert written[0].is_file(), written
+          assert pathlib.Path(ikat.render.__file__).parent.is_dir()
+          PY
+          # The console script is the other host of the same CLI, and it hands
+          # the bundled library over itself (ikat/cli.py `_bundled_pdfium`).
+          "$BIN/ikat" render "$OLDPWD/tests/fixtures/render/three-pages.pdf" -o console-out --pages 1
+          test -f console-out/three-pages-p1.png
+      - name: Drop the bundled library before the sdist
+        # The sdist is source: shipping one platform's binary in it would bloat
+        # it and pick a winner. The sdist build fetches nothing on its own.
+        if: matrix.os == 'ubuntu-latest'
+        run: rm -f python/ikat/pdfium.dll python/ikat/libpdfium.so python/ikat/libpdfium.dylib python/ikat/pdfium-LICENSE
       - name: Build sdist (linux only)
         if: matrix.os == 'ubuntu-latest'
         uses: PyO3/maturin-action@v1
@@ -59,19 +111,44 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Fetch pdfium for this platform
+        # Stage P2 (docs/PLAN-RENDER.md §4): the release archive carries the
+        # library next to `ikat(.exe)`, which is lookup step 3 — no
+        # IKAT_PDFIUM, no wheel needed.
+        shell: bash
+        run: |
+          PY=$(command -v python3 || command -v python)
+          case "$RUNNER_OS-$(uname -m)" in
+            Windows-x86_64) PLATFORM=win-x64 ;;
+            Linux-x86_64)   PLATFORM=linux-x64 ;;
+            Linux-aarch64)  PLATFORM=linux-arm64 ;;
+            Darwin-arm64)   PLATFORM=mac-arm64 ;;
+            Darwin-x86_64)  PLATFORM=mac-x64 ;;
+            *) echo "::error::no pinned pdfium for $RUNNER_OS $(uname -m)"; exit 1 ;;
+          esac
+          echo "PLATFORM=$PLATFORM" >> "$GITHUB_ENV"
+          "$PY" scripts/fetch_pdfium.py --platform "$PLATFORM" --dest "vendor/pdfium/$PLATFORM"
       - name: Build the native binary
         # Stage R6: `mcp` too, so the released binary carries the
         # `ikat mcp` verb (the wheel builds `python,cli` without it, so
         # the pip CLI's argument tree stays the argparse-era one).
-        run: cargo build --release --features cli,mcp --bin ikat
+        # Stage P2: `render`, the `ikat render` / `ikat overview` verbs.
+        run: cargo build --release --features cli,mcp,render --bin ikat
       - name: Smoke test
         shell: bash
         run: |
           BIN=target/release/ikat
           [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          # Stage P2: a release build's lookup has no source-checkout step, so
+          # the library the archive ships goes next to the binary first — that
+          # is lookup step 3, the same place the extracted zip gives a user.
+          cp vendor/pdfium/"$PLATFORM"/* target/release/
           "$BIN" version
           "$BIN" templates | head -3
           "$BIN" help | grep -q '^  mcp'
+          rm -rf out
+          "$BIN" render tests/fixtures/render/three-pages.pdf -o out --pages 1
+          test -f out/three-pages-p1.png
       - name: Package
         shell: bash
         run: |
@@ -82,6 +159,8 @@ jobs:
             macOS)   cp target/release/ikat "dist/ikat-${TAG}-macos-$(uname -m)" ;;
             *)       cp target/release/ikat "dist/ikat-${TAG}-linux-x86_64" ;;
           esac
+          # Stage P2: pdfium and its licence belong next to the binary.
+          cp vendor/pdfium/"$PLATFORM"/* dist/
           ls -l dist
       - uses: actions/upload-artifact@v4
         with:

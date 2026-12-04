@@ -34,6 +34,11 @@ printf 'graph TD\na[x]-->b[y]\n' | ikat flowchart -
 echo '{...}' | ikat barchart - [--legend WORD] [--width W]   # JSON payload, stdout tikz
 echo '{...}' | ikat lineplot - [--legend WORD] [--width W]
 ikat standalone FIG.md --out fig.pdf             # one mermaid|chart fence → PDF
+ikat render PAPER.pdf [--pages SPEC] [--format png|webp|jpg] [--dpi N]
+     [--width PX] [--quality N] [--out DIR] [--pdfium PATH]   # one image per page
+ikat overview PAPER.pdf [--pages SPEC] [--per-sheet N] [--cols C]
+     [--format png|webp|jpg|pdf] [--tile-width PX] [--gap PX]
+     [--background COLOR] [--quality N] [--out FILE] [--pdfium PATH]
 ikat layout DOC.md [--toml T] [--spec S.json] [--json] [--apply]  # no TeX needed
 ikat skills list | show ikat-cli | install [--dest DIR…] [--project] [--skill N…] [--force]
 ikat help [--json] [COMMAND]          # command list, or one command's flags
@@ -50,6 +55,35 @@ ikat version
 `--width fill|0.2..1.0`: `fill` (default) emits `width=\linewidth`, so the
 axis fills the float after reserving the y label and tick labels; a fraction
 pins a narrower axis.
+
+### PDF pages (`render`, `overview`)
+
+pdfium is loaded at run time (bundled in the wheel and next to the release
+binary; `python scripts/fetch_pdfium.py` in a source checkout). `--pages` is
+1-based and shared: `1`, `1,3-5`, `8-`, `-3`, `all` (default), duplicates
+rendered twice.
+
+`render` writes one image per page (`<stem>-p<NN>.<ext>`, `-p` padded to the
+page count's digits) and prints one written path per line. `--format` png
+(default) / webp (lossless) / jpg; `--dpi` (150) and `--width PX` are mutually
+exclusive; `--quality` is jpg only; `-o DIR` defaults to
+`<pdf dir>/<stem>-pages/`.
+
+`overview` tiles pages onto sheets: `--per-sheet N` splits the selection
+(`stem-01`, `stem-02`, …), `--cols C` fixes the grid width (default
+`ceil(sqrt(per-sheet))`), `--tile-width` (400) and `--gap` (16) set the raster
+geometry, `--background white|transparent|#rrggbb`, and `--format pdf` writes
+one vector N-up file instead (a PDF page per sheet). `-o FILE` defaults to
+`<pdf dir>/<stem>-overview.<ext>`.
+
+Missing library → `PdfiumNotFound` (exit 1 / `RuntimeError`), message listing
+the places actually tried. The lookup is exactly: `--pdfium`, `IKAT_PDFIUM`,
+the executable's directory, the installed package directory, then — debug
+builds only — the checkout's `vendor/pdfium/<platform>/`, and on Linux only
+pdfium's own system search. The current directory is never searched, so a
+downloaded repo's `vendor/pdfium/...` is not loaded. In a source checkout run
+`python scripts/fetch_pdfium.py` and set `IKAT_PDFIUM=vendor/pdfium/<platform>`
+(the wheel-layout alternative: `python scripts/fetch_pdfium.py --dest python/ikat`).
 
 ## Legend keyword
 
@@ -332,7 +366,7 @@ bib_style + toml snippet).
 The same Rust-backed operations are available through four entry points:
 
 - **Python API:** build documents and emit TikZ/pgfplots in process.
-- **CLI:** script `ikat build`, `weave`, `check`, chart and flowchart emitters, `standalone`, templates, skeletons, and `ikat skills install` (copies the bundled skill packs into agent skill directories).
+- **CLI:** script `ikat build`, `weave`, `check`, chart and flowchart emitters, `standalone`, `render`/`overview`, templates, skeletons, and `ikat skills install` (copies the bundled skill packs into agent skill directories).
 - **MCP:** optional stdio tools for connected agents; install `mcp>=1,<2` and run `python -m ikat.mcp_server`.
 - **Skills:** focused [Python API](../python/ikat/skills/ikat-api/SKILL.md), [CLI](../python/ikat/skills/ikat-cli/SKILL.md), and [MCP](../python/ikat/skills/ikat-mcp/SKILL.md) guides, plus a general [ikat guide](../python/ikat/skills/ikat/SKILL.md). Install with `ikat skills install` (Claude Code, OpenCode, pi, and Agent Skills directories by default; `--dest DIR` for anything else), or read them from a wired MCP server as `skill://…` resources.
 
@@ -342,6 +376,7 @@ The same Rust-backed operations are available through four entry points:
 from ikat import build_from_paths, BuildSpec, DiagramEntry, bib_keys
 from ikat import barchart_to_tikz, lineplot_to_tikz  # legend="auto", width=None (fill)
 from ikat import compile_pdf, check_tex_env, ensure_tex_packages
+from ikat import parse_page_spec, render_overview, render_pages, PdfiumNotFound
 ```
 
 MCP (`python -m ikat.mcp_server`, stdio): `weave_document`,

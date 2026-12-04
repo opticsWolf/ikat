@@ -1,7 +1,7 @@
-//! PDF page export and overview sheets (stage P1 of `docs/PLAN-RENDER.md`).
+//! PDF page export and overview sheets (`docs/PLAN-RENDER.md`).
 //!
-//! The library half of the two new verbs — no CLI, no Python module yet
-//! (that is stage P2):
+//! The library half of the two verbs, called by three surfaces that only
+//! marshal arguments and paths:
 //!
 //! * [`render_pages`] — each selected page to one image file,
 //!   `<stem>-p<NN>.<ext>`, `NN` zero-padded to the digit count of the PDF's
@@ -9,6 +9,8 @@
 //! * [`render_overview`] — the selected pages tiled onto sheets, either as
 //!   raster images (png/webp/jpg) or as a vector N-up PDF; `per_sheet` splits
 //!   the selection into sheets of that many pages.
+//! * the callers: `src/cli.rs` (`ikat render`, `ikat overview`) and
+//!   `src/lib.rs` (the `_core` functions `python/ikat/render.py` wraps).
 //!
 //! Everything pdfium touches lives behind the `render` cargo feature
 //! (`pdfium-render` with dynamic loading, plus the `image` encoders). The pure
@@ -24,8 +26,9 @@
 //! `FPDF_InitLibrary` runs once), so the first call's library path decides the
 //! library for the rest of the run and later calls reuse it.
 
-// Stage P1 ships the library only: `ikat`'s clap subcommands and the PyO3
-// functions are P2, so nothing outside these tests calls most of this yet.
+// Parts of this module have no caller in every feature combination (a build
+// with `render` but no `cli`/`python` still compiles the pure half for its
+// tests), so the dead-code lint stays off here.
 #![allow(dead_code)]
 
 use std::fmt;
@@ -376,21 +379,27 @@ pub const fn library_file_name() -> &'static str {
 
 /// Everything the lookup consults, as data, so the order is testable with
 /// fake directories instead of the host's real layout.
+///
+/// There is deliberately **no current-directory field and no ancestor walk**:
+/// `ikat render x.pdf` in an untrusted directory (a downloaded repo or
+/// archive) must never load a `pdfium.dll` that directory happens to hold.
+/// `vendor/pdfium/<platform>/` is a *debug-build* convenience that names one
+/// fixed directory, and never a filesystem neighbourhood
+/// (CWE-427, untrusted search path).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LookupInputs {
     /// 1. `--pdfium` / `pdfium=`: a library file or a directory holding it.
     pub explicit: Option<PathBuf>,
     /// 2. `IKAT_PDFIUM`: a library file or a directory holding it.
     pub env: Option<PathBuf>,
-    /// 3. The running executable's directory (the release binary's zip).
+    /// 3. The running executable's directory (the release zip, an install).
     pub exe_dir: Option<PathBuf>,
     /// 4. Extra directories, in order: the installed `ikat` package
-    ///    directory the Python layer passes in P2, plus anything else.
+    ///    directory the Python layer passes, plus anything else.
     pub extra_dirs: Vec<PathBuf>,
-    /// 5. Directories whose `vendor/pdfium/<platform>/` is checked, each
-    ///    with its ancestors, nearest first (the current directory and
-    ///    `CARGO_MANIFEST_DIR` in a source checkout).
-    pub vendor_roots: Vec<PathBuf>,
+    /// 5. Debug builds only: the source checkout's
+    ///    `<CARGO_MANIFEST_DIR>/vendor/pdfium/<platform>/`, that one directory.
+    pub dev_vendor: Option<PathBuf>,
 }
 
 impl LookupInputs {
@@ -407,20 +416,31 @@ impl LookupInputs {
                 .ok()
                 .and_then(|exe| exe.parent().map(Path::to_path_buf)),
             extra_dirs: extra_dirs.iter().map(|dir| dir.to_path_buf()).collect(),
-            vendor_roots: vendor_roots(),
+            dev_vendor: dev_vendor_dir().filter(|dir| dir.is_dir()),
         }
     }
 }
 
-fn vendor_roots() -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    if let Ok(current) = std::env::current_dir() {
-        roots.push(current);
-    }
-    if let Some(manifest) = option_env!("CARGO_MANIFEST_DIR") {
-        roots.push(PathBuf::from(manifest));
-    }
-    roots
+/// `<CARGO_MANIFEST_DIR>/vendor/pdfium/<platform>/` in a **debug** build: the
+/// one convenience a source checkout gets, so `cargo test` and a debug
+/// `maturin develop` find what `scripts/fetch_pdfium.py` downloaded.
+///
+/// Release builds compile the path out entirely: a build machine's directory
+/// is not a place a user's process should load code from.
+#[cfg(debug_assertions)]
+fn dev_vendor_dir() -> Option<PathBuf> {
+    option_env!("CARGO_MANIFEST_DIR").map(|manifest| {
+        Path::new(manifest)
+            .join("vendor")
+            .join("pdfium")
+            .join(platform_dir())
+    })
+}
+
+/// Release builds have no step 5 at all, baked path or not.
+#[cfg(not(debug_assertions))]
+fn dev_vendor_dir() -> Option<PathBuf> {
+    None
 }
 
 /// The places to look, in order, each a library file or a directory.
@@ -433,23 +453,8 @@ pub fn search_paths(inputs: &LookupInputs) -> Vec<PathBuf> {
         paths.push(candidate.clone());
     }
     paths.extend(inputs.extra_dirs.iter().cloned());
-    for root in &inputs.vendor_roots {
-        paths.extend(vendor_dirs(root));
-    }
+    paths.extend(inputs.dev_vendor.iter().cloned());
     paths
-}
-
-/// `vendor/pdfium/<platform>/` in `root` and in each of its ancestors, nearest
-/// first — the source checkout, however deep the build directory sits.
-fn vendor_dirs(root: &Path) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    for ancestor in root.ancestors() {
-        let candidate = ancestor.join("vendor").join("pdfium").join(platform_dir());
-        if candidate.is_dir() && !dirs.contains(&candidate) {
-            dirs.push(candidate);
-        }
-    }
-    dirs
 }
 
 /// Resolve one candidate: a library file, or the library file inside a
@@ -482,13 +487,25 @@ pub enum PdfiumSource {
     System,
 }
 
-/// The §4 lookup: the six places in order, the last being pdfium's system-path
-/// search, which is only attempted when no candidate held a library.
+/// Whether this build may fall back to pdfium-render's own system search.
+///
+/// Linux only: a distro's `libpdfium.so` that ikat cannot name a path for is
+/// the normal case there, and the dynamic loader's search never includes the
+/// working directory. Windows' `LoadLibrary` order *does* include it (DLL
+/// planting) and macOS' `dlopen` of a bare leaf name has fallback
+/// directories, so both fail with [`RenderError::PdfiumNotFound`] instead.
+pub const SYSTEM_FALLBACK: bool = cfg!(target_os = "linux");
+
+/// The §4 lookup: the five places in order, plus pdfium's own system search on
+/// Linux when no candidate held a library.
 pub fn locate_pdfium(
     explicit: Option<&Path>,
     extra_dirs: &[&Path],
 ) -> Result<PdfiumSource, RenderError> {
-    locate_pdfium_with(&LookupInputs::from_environment(explicit, extra_dirs), true)
+    locate_pdfium_with(
+        &LookupInputs::from_environment(explicit, extra_dirs),
+        SYSTEM_FALLBACK,
+    )
 }
 
 /// [`locate_pdfium`] over explicit inputs, so tests can drive the order with
@@ -505,17 +522,23 @@ pub fn locate_pdfium_with(
     }
 }
 
-/// The `PdfiumNotFound` text: every place looked at, then how to fix it.
+/// The `PdfiumNotFound` text: the places actually searched (pdfium's own
+/// system search only where it is attempted), then how to fix it.
 pub fn not_found_message(searched: &[PathBuf]) -> String {
     let mut places: Vec<String> = searched
         .iter()
         .map(|path| path.display().to_string())
         .collect();
-    places.push("the system library path".to_string());
+    if SYSTEM_FALLBACK {
+        places.push("the system library path".to_string());
+    }
     format!(
-        "pdfium library not found (looked in: {}); set IKAT_PDFIUM or pass --pdfium, \
-         or run `python scripts/fetch_pdfium.py` in a source checkout",
-        places.join(", ")
+        "pdfium library not found (looked in: {}); set IKAT_PDFIUM or pass --pdfium; \
+         in a source checkout run `python scripts/fetch_pdfium.py` and set IKAT_PDFIUM \
+         to vendor/pdfium/{}, or `python scripts/fetch_pdfium.py --dest python/ikat` \
+         for an editable install",
+        places.join(", "),
+        platform_dir()
     )
 }
 
@@ -587,8 +610,12 @@ static PDFIUM_LOCK: Mutex<()> = Mutex::new(());
 static PDFIUM_ERROR: OnceLock<RenderError> = OnceLock::new();
 
 /// The process-wide pdfium handle, bound on first use.
+///
+/// `extra_dirs` joins the lookup between `IKAT_PDFIUM` and the running
+/// executable's directory (§4 step 4); the process binds once, so only the
+/// first call's directories can decide which library the rest of the run uses.
 #[cfg(feature = "render")]
-fn pdfium(explicit: Option<&Path>) -> Result<&'static Pdfium, RenderError> {
+fn pdfium(explicit: Option<&Path>, extra_dirs: &[&Path]) -> Result<&'static Pdfium, RenderError> {
     if let Some(instance) = PDFIUM.get() {
         return Ok(instance);
     }
@@ -607,15 +634,15 @@ fn pdfium(explicit: Option<&Path>) -> Result<&'static Pdfium, RenderError> {
         return Err(error.clone());
     }
 
-    match bind_pdfium(explicit) {
+    match bind_pdfium(explicit, extra_dirs) {
         Ok(instance) => Ok(PDFIUM.get_or_init(|| instance)),
         Err(error) => Err(PDFIUM_ERROR.get_or_init(|| error).clone()),
     }
 }
 
 #[cfg(feature = "render")]
-fn bind_pdfium(explicit: Option<&Path>) -> Result<Pdfium, RenderError> {
-    let inputs = LookupInputs::from_environment(explicit, &[]);
+fn bind_pdfium(explicit: Option<&Path>, extra_dirs: &[&Path]) -> Result<Pdfium, RenderError> {
+    let inputs = LookupInputs::from_environment(explicit, extra_dirs);
     let (found, searched) = find_library(&inputs);
 
     let bindings = match &found {
@@ -625,8 +652,11 @@ fn bind_pdfium(explicit: Option<&Path>) -> Result<Pdfium, RenderError> {
                 path.display()
             ))
         })?,
-        None => Pdfium::bind_to_system_library()
+        // Linux only: the loader's own search is safe there and a distro
+        // package is the normal case. Windows/macOS stop here (CWE-427).
+        None if SYSTEM_FALLBACK => Pdfium::bind_to_system_library()
             .map_err(|_| RenderError::PdfiumNotFound(not_found_message(&searched)))?,
+        None => return Err(RenderError::PdfiumNotFound(not_found_message(&searched))),
     };
 
     Ok(Pdfium::new(bindings))
@@ -643,14 +673,29 @@ fn bind_pdfium(explicit: Option<&Path>) -> Result<Pdfium, RenderError> {
 /// `width` with the height keeping the page's aspect ratio.
 #[cfg(feature = "render")]
 pub fn render_pages(pdf: &Path, opts: &RenderOpts) -> Result<Vec<PathBuf>, RenderError> {
+    render_pages_with(pdf, opts, &[])
+}
+
+/// [`render_pages`] with directories the pdfium lookup checks before the
+/// debug-only source-checkout step (§4 step 4): the Python layer passes the
+/// installed `ikat` package directory, which is where a wheel keeps the
+/// library it bundles. Only the first call's directories count — the binding
+/// is process-wide.
+#[cfg(feature = "render")]
+pub fn render_pages_with(
+    pdf: &Path,
+    opts: &RenderOpts,
+    extra_dirs: &[&Path],
+) -> Result<Vec<PathBuf>, RenderError> {
     if opts.format == Format::Pdf {
         return Err(RenderError::Data(
             "--format pdf is only available for overview".to_string(),
         ));
     }
     check_quality(opts.quality, opts.format)?;
+    resolution(opts)?;
 
-    let pdfium = pdfium(opts.pdfium.as_deref())?;
+    let pdfium = pdfium(opts.pdfium.as_deref(), extra_dirs)?;
     let document = load(pdfium, pdf)?;
     let page_count = page_count_of(&document);
     let pages = select_pages(&document, opts.pages.as_deref())?;
@@ -694,6 +739,17 @@ pub fn render_pages(pdf: &Path, opts: &RenderOpts) -> Result<Vec<PathBuf>, Rende
 /// is not shrunk.
 #[cfg(feature = "render")]
 pub fn render_overview(pdf: &Path, opts: &OverviewOpts) -> Result<Vec<PathBuf>, RenderError> {
+    render_overview_with(pdf, opts, &[])
+}
+
+/// [`render_overview`] with extra pdfium search directories, like
+/// [`render_pages_with`].
+#[cfg(feature = "render")]
+pub fn render_overview_with(
+    pdf: &Path,
+    opts: &OverviewOpts,
+    extra_dirs: &[&Path],
+) -> Result<Vec<PathBuf>, RenderError> {
     check_quality(opts.quality, opts.format)?;
     if opts.background == Background::Transparent && !opts.format.is_raster() {
         return Err(RenderError::Data(
@@ -714,7 +770,7 @@ pub fn render_overview(pdf: &Path, opts: &OverviewOpts) -> Result<Vec<PathBuf>, 
         ));
     }
 
-    let pdfium = pdfium(opts.pdfium.as_deref())?;
+    let pdfium = pdfium(opts.pdfium.as_deref(), extra_dirs)?;
     let document = load(pdfium, pdf)?;
     let pages = select_pages(&document, opts.pages.as_deref())?;
 
@@ -724,7 +780,7 @@ pub fn render_overview(pdf: &Path, opts: &OverviewOpts) -> Result<Vec<PathBuf>, 
     let rows = (per_sheet as u16).div_ceil(cols.max(1));
 
     match opts.format {
-        Format::Pdf => overview_pdf(pdf, &document, &sheets, cols, rows, opts),
+        Format::Pdf => overview_pdf(pdf, &document, &sheets, cols, rows, opts, extra_dirs),
         format => overview_raster(pdf, &document, &sheets, cols, rows, format, opts),
     }
 }
@@ -734,6 +790,23 @@ pub fn render_overview(pdf: &Path, opts: &OverviewOpts) -> Result<Vec<PathBuf>, 
 fn default_cols(per_sheet: u16) -> u16 {
     let cols = (per_sheet as f64).sqrt().ceil() as u16;
     cols.max(1)
+}
+
+/// The PDF's page count, as pdfium sees it: what a `--pages` spec with an open
+/// end (`8-`, `-3`, `all`) needs before anything is rendered, since
+/// [`parse_page_spec`] takes a count rather than a document.
+///
+/// Same failures as [`render_pages`]: a missing PDF is `Missing`, a missing
+/// library is `PdfiumNotFound`.
+#[cfg(feature = "render")]
+pub fn document_page_count(
+    pdf: &Path,
+    pdfium_path: Option<&Path>,
+    extra_dirs: &[&Path],
+) -> Result<u16, RenderError> {
+    let pdfium = pdfium(pdfium_path, extra_dirs)?;
+    let document = load(pdfium, pdf)?;
+    Ok(page_count_of(&document))
 }
 
 // ── shared plumbing ─────────────────────────────────────────────
@@ -793,28 +866,48 @@ fn check_quality(quality: u8, format: Format) -> Result<(), RenderError> {
     Ok(())
 }
 
-/// Pixel size of a page: `--dpi` (points → pixels at that resolution) or a
-/// fixed `--width` with the height keeping the aspect ratio.
+/// How a page becomes pixels: `--dpi`, or a fixed `--width`.
 #[cfg(feature = "render")]
-fn page_pixels(page: &PdfPage<'_>, opts: &RenderOpts) -> Result<(u32, u32), RenderError> {
-    let width_pt = page.width().value;
-    let height_pt = page.height().value;
+enum Scale {
+    Dpi(u32),
+    Width(u32),
+}
+
+/// `--dpi` and `--width` are mutually exclusive and exactly one ends up set.
+///
+/// All four failure texts live here so the CLI's exit 1 and the Python
+/// `ValueError` say the same thing, and so a contradictory pair fails before
+/// pdfium is loaded or a directory is created.
+#[cfg(feature = "render")]
+fn resolution(opts: &RenderOpts) -> Result<Scale, RenderError> {
     match (opts.dpi, opts.width) {
         (Some(_), Some(_)) => Err(RenderError::Data(
             "--dpi and --width are mutually exclusive".to_string(),
         )),
         (Some(0), None) => Err(RenderError::Data("--dpi must be at least 1".to_string())),
-        (Some(dpi), None) => {
+        (Some(dpi), None) => Ok(Scale::Dpi(dpi)),
+        (None, Some(0)) => Err(RenderError::Data("--width must be at least 1".to_string())),
+        (None, Some(width)) => Ok(Scale::Width(width)),
+        (None, None) => Err(RenderError::Data(
+            "one of --dpi or --width is required".to_string(),
+        )),
+    }
+}
+
+/// Pixel size of a page: points → pixels at `dpi`, or `width` with the height
+/// keeping the aspect ratio.
+#[cfg(feature = "render")]
+fn page_pixels(page: &PdfPage<'_>, opts: &RenderOpts) -> Result<(u32, u32), RenderError> {
+    let width_pt = page.width().value;
+    let height_pt = page.height().value;
+    match resolution(opts)? {
+        Scale::Dpi(dpi) => {
             let scale = dpi as f32 / 72.0;
             Ok((round_px(width_pt * scale), round_px(height_pt * scale)))
         }
-        (None, Some(0)) => Err(RenderError::Data("--width must be at least 1".to_string())),
-        (None, Some(width)) => Ok((
+        Scale::Width(width) => Ok((
             width,
             round_px(width as f32 * height_pt / width_pt.max(f32::EPSILON)),
-        )),
-        (None, None) => Err(RenderError::Data(
-            "one of --dpi or --width is required".to_string(),
         )),
     }
 }
@@ -950,7 +1043,6 @@ fn overview_raster(
     let canvas_width = gap * (cols + 1) + cell_width * cols;
     let canvas_height = gap * (rows + 1) + cell_height * rows;
 
-    let stem = stem_of(pdf);
     let base = match &opts.out {
         Some(out) => out.clone(),
         None => default_overview_out(pdf, format),
@@ -1002,8 +1094,9 @@ fn overview_pdf(
     cols: u16,
     rows: u16,
     opts: &OverviewOpts,
+    extra_dirs: &[&Path],
 ) -> Result<Vec<PathBuf>, RenderError> {
-    let pdfium = pdfium(opts.pdfium.as_deref())?;
+    let pdfium = pdfium(opts.pdfium.as_deref(), extra_dirs)?;
 
     // Cell = the largest page of the selection, in points: the vector
     // equivalent of the raster cell, with no resolution of its own.
@@ -1362,17 +1455,34 @@ mod tests {
     }
 
     #[test]
-    fn not_found_text_lists_every_place_and_the_fix() {
+    fn not_found_text_lists_the_places_searched_and_the_fix() {
         let searched = vec![
             PathBuf::from("/a/pdfium.dll"),
             PathBuf::from("/b/vendor/pdfium/win-x64"),
         ];
-        assert_eq!(
-            not_found_message(&searched),
-            "pdfium library not found (looked in: /a/pdfium.dll, /b/vendor/pdfium/win-x64, \
-             the system library path); set IKAT_PDFIUM or pass --pdfium, \
-             or run `python scripts/fetch_pdfium.py` in a source checkout"
+        let message = not_found_message(&searched);
+        assert!(
+            message.starts_with(
+                "pdfium library not found (looked in: /a/pdfium.dll, /b/vendor/pdfium/win-x64"
+            ),
+            "{message}"
         );
+        // pdfium's own system search is a Linux-only step, so only a Linux
+        // build may claim to have looked there.
+        assert_eq!(
+            message.contains("the system library path"),
+            cfg!(target_os = "linux"),
+            "{message}"
+        );
+        assert!(
+            message.contains(
+                "in a source checkout run `python scripts/fetch_pdfium.py` and set \
+                 IKAT_PDFIUM to vendor/pdfium"
+            ),
+            "{message}"
+        );
+        assert!(message.contains(platform_dir()), "{message}");
+        assert!(message.contains("`python scripts/fetch_pdfium.py --dest python/ikat` for an editable install"), "{message}");
     }
 
     // ── the lookup order (fake directories) ────────────────────
@@ -1413,7 +1523,7 @@ mod tests {
     }
 
     #[test]
-    fn search_order_is_explicit_env_exe_extra_vendor() {
+    fn search_order_is_explicit_env_exe_extra_then_the_dev_vendor() {
         let fake = FakeDirs::new("order");
         let (explicit, env, exe, extra) = (
             fake.with_library("explicit"),
@@ -1421,16 +1531,15 @@ mod tests {
             fake.with_library("exe"),
             fake.with_library("extra"),
         );
-        let root = fake.with_library("checkout");
-        let vendor = root.join("vendor").join("pdfium").join(platform_dir());
-        std::fs::create_dir_all(vendor.join("nested/deeper")).expect("vendor");
+        // Step 5 is one directory, handed in whole by the debug build.
+        let dev_vendor = fake.with_library("checkout/vendor/pdfium");
 
         let inputs = LookupInputs {
             explicit: Some(explicit.join(library_file_name())),
             env: Some(env.clone()),
             exe_dir: Some(exe.clone()),
             extra_dirs: vec![extra.clone()],
-            vendor_roots: vec![root.join("nested").join("deeper")],
+            dev_vendor: Some(dev_vendor.clone()),
         };
 
         assert_eq!(
@@ -1440,10 +1549,80 @@ mod tests {
                 env,
                 exe,
                 extra,
-                // nearest ancestor first: only the checkout root has one
-                vendor,
+                dev_vendor,
             ]
         );
+    }
+
+    /// The hole this rule closes: a `pdfium.dll` planted in the directory ikat
+    /// is run from (a downloaded repo or archive) must never be loaded.
+    #[test]
+    fn the_current_directory_is_never_part_of_the_lookup() {
+        let fake = FakeDirs::new("cwd");
+        let planted = fake.root.join("vendor").join("pdfium").join(platform_dir());
+        std::fs::create_dir_all(&planted).expect("planted dir");
+        std::fs::write(planted.join(library_file_name()), b"planted").expect("planted library");
+
+        // Empty inputs search nothing at all: there is no cwd field and no
+        // ancestor walk to reach `fake.root`.
+        let empty = LookupInputs::default();
+        assert!(search_paths(&empty).is_empty(), "{:?}", search_paths(&empty));
+        assert_eq!(find_library(&empty).0, None);
+
+        // Nor does the environment-derived set name the planted tree (the
+        // debug build's step 5 is the checkout, not wherever we happen to be).
+        let searched = search_paths(&LookupInputs::from_environment(None, &[]));
+        assert!(
+            !searched.iter().any(|path| path.starts_with(&fake.root)),
+            "the lookup reached a planted tree: {searched:?}"
+        );
+    }
+
+    #[test]
+    fn the_dev_vendor_step_is_a_debug_build_convenience_only() {
+        #[cfg(debug_assertions)]
+        {
+            let dir = dev_vendor_dir().expect("a debug build knows its manifest directory");
+            assert!(
+                dir.ends_with(Path::new("vendor").join("pdfium").join(platform_dir())),
+                "{}",
+                dir.display()
+            );
+            let inputs = LookupInputs {
+                dev_vendor: Some(dir.clone()),
+                ..LookupInputs::default()
+            };
+            assert_eq!(search_paths(&inputs).last(), Some(&dir), "step 5 is last");
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            assert_eq!(
+                dev_vendor_dir(),
+                None,
+                "release builds have no dev-vendor step"
+            );
+        }
+    }
+
+    #[test]
+    fn a_miss_is_pdfium_not_found_except_where_the_system_search_is_allowed() {
+        let fake = FakeDirs::new("sysfallback");
+        let inputs = LookupInputs {
+            explicit: Some(fake.empty("nothing-here")),
+            ..LookupInputs::default()
+        };
+        assert_eq!(SYSTEM_FALLBACK, cfg!(target_os = "linux"));
+        let outcome = locate_pdfium_with(&inputs, SYSTEM_FALLBACK);
+        if cfg!(target_os = "linux") {
+            assert_eq!(outcome.unwrap(), PdfiumSource::System);
+        } else {
+            let error = outcome.unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Pdfium);
+            assert!(
+                !error.to_string().contains("the system library path"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
@@ -1493,14 +1672,7 @@ mod tests {
         );
         assert!(message.contains("one"), "{message}");
         assert!(message.contains("two"), "{message}");
-        assert!(message.ends_with("in a source checkout"), "{message}");
-
-        // With the system fallback on, the same inputs defer to pdfium's own
-        // search instead of failing.
-        assert_eq!(
-            locate_pdfium_with(&inputs, true).unwrap(),
-            PdfiumSource::System
-        );
+        assert!(message.contains("set IKAT_PDFIUM or pass --pdfium"), "{message}");
     }
 
     #[test]
@@ -1532,13 +1704,38 @@ mod tests {
         const PAGE_WIDTH_PT: f32 = 612.0;
         const PAGE_HEIGHT_PT: f32 = 792.0;
 
+        /// A fresh output directory per test, removed again when the guard
+        /// drops: a run must not leave `%TEMP%/ikat-render-test-*` behind
+        /// (stage P2 fixed that for the P1 tests).
+        struct TestDir(PathBuf);
+
+        impl TestDir {
+            fn new(name: &str) -> Self {
+                let dir = std::env::temp_dir()
+                    .join(format!("ikat-render-test-{name}-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).expect("output dir");
+                Self(dir)
+            }
+        }
+
+        impl std::ops::Deref for TestDir {
+            type Target = Path;
+
+            fn deref(&self) -> &Path {
+                &self.0
+            }
+        }
+
+        impl Drop for TestDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
         /// Where this test writes, fresh on every run.
-        fn out_dir(name: &str) -> PathBuf {
-            let dir = std::env::temp_dir()
-                .join(format!("ikat-render-test-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).expect("output dir");
-            dir
+        fn out_dir(name: &str) -> TestDir {
+            TestDir::new(name)
         }
 
         /// The library the lookup finds, or `None` with the reason printed:
@@ -1666,7 +1863,7 @@ mod tests {
                 dpi: None,
                 width: Some(120),
                 pdfium: Some(library),
-                out_dir: Some(dir.clone()),
+                out_dir: Some(dir.to_path_buf()),
                 ..RenderOpts::default()
             };
             let written = render_pages(&fixture(), &opts).expect("render two pages");
@@ -1838,7 +2035,7 @@ mod tests {
 
             let inputs = LookupInputs::from_environment(None, &[]);
             let (found, _) = find_library(&inputs);
-            let pdfium = pdfium(found.as_deref()).expect("pdfium");
+            let pdfium = pdfium(found.as_deref(), &[]).expect("pdfium");
             let document = pdfium
                 .load_pdf_from_file(&written[0], None)
                 .expect("the overview loads");
@@ -1909,7 +2106,7 @@ mod tests {
                 dpi: Some(150),
                 width: Some(400),
                 pages: Some(vec![1]),
-                out_dir: Some(dir.clone()),
+                out_dir: Some(dir.to_path_buf()),
                 pdfium: pdfium.clone(),
                 ..RenderOpts::default()
             };
@@ -1932,7 +2129,7 @@ mod tests {
             );
 
             let missing = RenderOpts {
-                out_dir: Some(dir.clone()),
+                out_dir: Some(dir.to_path_buf()),
                 pdfium,
                 ..RenderOpts::default()
             };

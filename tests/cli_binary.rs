@@ -22,23 +22,68 @@ const IKAT: &str = env!("CARGO_BIN_EXE_ikat");
 const MD: &str = "# T\n\n## 1. Intro\n\nBody text with *emphasis*.\n\n\
                   ```mermaid {span=column}\ngraph TD\na[x]-->b[y]\n```\n";
 
-fn sandbox(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ikat-binary-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("sandbox");
-    dir
+/// A directory under `%TEMP%` for one test, removed when it drops: stage P2
+/// made the test sandboxes clean up after themselves instead of leaving
+/// `ikat-binary-*` trees behind.
+struct Sandbox(PathBuf);
+
+impl Sandbox {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("ikat-binary-{tag}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("sandbox");
+        Self(dir)
+    }
+}
+
+impl std::ops::Deref for Sandbox {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn sandbox(tag: &str) -> Sandbox {
+    Sandbox::new(tag)
+}
+
+/// `vendor/pdfium/<platform>/` in this checkout, once
+/// `scripts/fetch_pdfium.py` has run there.
+///
+/// The pdfium lookup's source-checkout step is a **debug**-build convenience
+/// (`src/render.rs`), and stage P2's hardening removed the current-directory
+/// walk entirely, so the spawned binary is handed the library explicitly
+/// instead of relying on where it happens to be built or run.
+fn pdfium_dir() -> Option<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("vendor")
+        .join("pdfium")
+        .join(_core::render::platform_dir());
+    dir.join(_core::render::library_file_name())
+        .is_file()
+        .then_some(dir)
 }
 
 /// Run the binary with nothing a Python could hide behind.
 fn ikat(args: &[&str]) -> Output {
-    Command::new(IKAT)
+    let mut command = Command::new(IKAT);
+    command
         .args(args)
         .env("PATH", "")
         .env_remove("PYTHONHOME")
         .env_remove("PYTHONPATH")
         .env_remove("VIRTUAL_ENV")
-        .output()
-        .expect("run the ikat binary")
+        .env_remove("IKAT_PDFIUM");
+    if let Some(dir) = pdfium_dir() {
+        command.env("IKAT_PDFIUM", dir);
+    }
+    command.output().expect("run the ikat binary")
 }
 
 fn stdout_of(output: &Output) -> String {
@@ -101,7 +146,6 @@ fn builds_a_document_without_python() {
         .expect("library build")
         .tex;
     assert_eq!(tex.replace("\r\n", "\n"), expected);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -123,7 +167,6 @@ fn weave_prints_the_same_tex_without_python() {
     assert!(stdout.contains("% disk"), "the toml preamble was dropped");
     assert!(stdout.contains("\\begin{tikzpicture}"), "the mermaid fence is missing");
     assert!(stdout.ends_with('\n'), "stdout must end with a newline");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -188,6 +231,120 @@ fn help_json_dumps_the_registry_without_python() {
     let got: serde_json::Value = serde_json::from_str(&stdout_of(&output)).unwrap();
     let want: serde_json::Value = serde_json::from_str(&fixture).unwrap();
     assert_eq!(got, want);
+}
+
+/// Stage P2 of `docs/PLAN-RENDER.md`: the pdfium verbs run in the binary,
+/// with no interpreter anywhere near, and write the files the plan names.
+#[cfg(feature = "render")]
+#[test]
+fn render_writes_one_image_per_page_without_python() {
+    let dir = sandbox("render");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/render/three-pages.pdf");
+    let fixture = fixture.to_str().unwrap();
+    let out = dir.join("pages");
+
+    let output = ikat(&["render", fixture, "-o", out.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr_of(&output));
+
+    let stdout = stdout_of(&output);
+    let written: Vec<&str> = stdout.lines().collect();
+    let names: Vec<&str> = written
+        .iter()
+        .map(|path| {
+            Path::new(path)
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+        })
+        .collect();
+    // One written path per line, `-p<NN>` in page order.
+    assert_eq!(
+        names,
+        vec![
+            "three-pages-p1.png",
+            "three-pages-p2.png",
+            "three-pages-p3.png"
+        ],
+        "{}",
+        stdout_of(&output)
+    );
+    for path in &written {
+        assert!(Path::new(path).is_file(), "{path} was never written");
+    }
+
+    // `--pages 1` on its own is the release smoke step's command line.
+    let one = dir.join("one");
+    let output = ikat(&[
+        "render",
+        fixture,
+        "-o",
+        one.to_str().unwrap(),
+        "--pages",
+        "1",
+    ]);
+    assert!(output.status.success(), "{}", stderr_of(&output));
+    assert_eq!(
+        stdout_of(&output).lines().count(),
+        1,
+        "{}",
+        stdout_of(&output)
+    );
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn overview_splits_sheets_and_can_write_a_pdf() {
+    let dir = sandbox("overview");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/render/three-pages.pdf");
+    let fixture = fixture.to_str().unwrap();
+
+    // Three pages, two per sheet: two files, the stem numbered from -01.
+    let out = dir.join("sheet.png");
+    let output = ikat(&[
+        "overview",
+        fixture,
+        "--per-sheet",
+        "2",
+        "-o",
+        out.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr_of(&output));
+    let stdout = stdout_of(&output);
+    let written: Vec<&str> = stdout.lines().collect();
+    assert_eq!(written.len(), 2, "{}", stdout_of(&output));
+    assert!(written[0].ends_with("sheet-01.png"), "{}", written[0]);
+    assert!(written[1].ends_with("sheet-02.png"), "{}", written[1]);
+    for path in &written {
+        let bytes = std::fs::read(path).expect("png bytes");
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "{path} is not a png");
+    }
+
+    // `--format pdf`: one vector N-up file, one sheet per PDF page.
+    let pdf = dir.join("nup.pdf");
+    let output = ikat(&[
+        "overview",
+        fixture,
+        "--format",
+        "pdf",
+        "-o",
+        pdf.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr_of(&output));
+    assert_eq!(stdout_of(&output).lines().count(), 1);
+    let bytes = std::fs::read(&pdf).expect("pdf bytes");
+    assert!(bytes.starts_with(b"%PDF"), "{}", pdf.display());
+}
+
+/// The two verbs are absent where the `render` feature is: a wheel built
+/// without pdfium keeps the R0 command list, and `ikat render` is a usage
+/// error, not a crash.
+#[cfg(not(feature = "render"))]
+#[test]
+fn render_verbs_are_absent_without_the_feature() {
+    let output = ikat(&["render", "paper.pdf"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr_of(&output));
+    assert!(!stdout_of(&output).contains("render"));
 }
 
 /// Stage R6: `ikat mcp` speaks MCP on stdio — no Python, no MCP SDK.
