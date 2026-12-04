@@ -178,10 +178,20 @@ between the caption and the rule it faces — below a top caption,
 above a bottom one. A class's convention cannot be trusted for that
 gap: `article` puts 10pt *above* a top caption and 0pt below it,
 which set the caption straight on the `\hline`, and IEEEtran swaps
-the two for tables. Long prose cells wrap (X columns); every
-decision lands in `BuildResult.notes`; the auto-layout notes name
-the opt-in (`compact_tables`) when a table sets tight at its
-declared span.
+the two for tables. Since 0.22.0 every table whose column spec
+ikat writes (no `table_specs` entry) gets a spec derived from its
+cells: ragged-right `>{\raggedright\arraybackslash}X` columns,
+`\hsize` weights from the p90 cell width summing to the X count,
+`l`/`c` for short id/number columns, and a floor so no column is
+narrower than its widest unbreakable word (a table too wide for its
+span keeps the equal split). Math cells are measured from their
+rendered atoms, not their source characters, so a `$...$` cell is
+not one unbreakable token. Explicit `table_specs` win (a spec with
+no `X` is reported as leaving the span unfilled). Every decision
+lands in `BuildResult.notes`, and the note names the page that is
+emitted; the auto-layout notes name the opt-in (`compact_tables`)
+only when a table sets tight at its declared span and the build has
+not already taken that rung.
 `barrier_before_refs` (default off) flushes pending floats ahead
 of `\bibliography`: without it, end-queued floats spill into/past
 `References` (bio-medsea's Figs 7-14 landed after it). Opt-in so

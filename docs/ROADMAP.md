@@ -3,6 +3,14 @@
 Milestone detail stays here, done or not; the version-by-version
 shipping record lives in `docs/CHANGELOG.md`.
 
+Status 2026-12-04 (0.22.0): the Rust port is complete (R0–R6,
+0.14.0 → 0.20.0: every computable rule in the `_core` crate, Python
+a thin host), PDF page export and overview sheets ship behind the
+`render` feature (0.21.0, `docs/PLAN-RENDER.md`), and the layout
+stages of `docs/PLAN-LAYOUT.md` are done (0.22.0: build correctness,
+diagram routing and label wrap, document-derived geometry, tables
+sized from their cells). See "Rust core, render, layout" below.
+
 Status 2026-11-09 (0.13.6): through M7.10b done —
 TeX-calibrated display-math width (M7.8b), MCP schema fidelity +
 annotations + instructions + bundled skills + installer + registry
@@ -589,6 +597,27 @@ bench corpus keeps complete front matter.
   fallbacks, math combining-accent folding, and a `mathwidth`
   char-boundary panic fix. Showcase regenerated: 58 → 1 overfull,
   same page count.
+
+## Rust core, render, layout (0.14.0 → 0.22.0)
+
+- **0.14.0 – 0.20.0 — the Rust port** (`docs/PORT-TO-RUST.md`,
+  stages R0–R6): port oracle and optional pyo3 (R0), pure text layer
+  (R1), data models and assets (R2), host I/O (R3), native CLI binary
+  (R4), MCP schema pipeline (R5), errors and leftovers (R6). Output
+  pinned byte-for-byte by `tests/fixtures/port/` throughout.
+- **0.21.0 — render surface** (`docs/PLAN-RENDER.md`): `ikat render`
+  / `ikat overview` and `render_pages` / `render_overview` via
+  pdfium, shipped in the wheel and the release binary.
+- **0.22.0 — layout** (`docs/PLAN-LAYOUT.md`, stages L1a–L3, pinned by
+  `tests/test_layout_review.py`): `--bib` names the bibliography and a
+  missing `.bst` is a named error; BOM-tolerant inputs; multi-author
+  blocks under `article`; wide fan-outs route and long labels wrap to
+  their span; geometry derived from the document (no IEEE column in a
+  one-column `article`), `transform shape` on shrunk diagrams; math
+  cells measured from atoms and cell-derived ragged column specs by
+  default. The review benchmark sets on two pages with 0 overfull in
+  one and two columns; the showcase changes only its eight `tabularx`
+  spec lines.
 
 ## Watch: TeXres — a Rust TeX distribution (2026-10-27)
 

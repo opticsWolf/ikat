@@ -174,7 +174,20 @@ post-layout via the shared `cluster_box`/`cluster_rect`
 non-endpoint node box (conservative 3.4×0.9cm estimate)
 reroute via a pushed perpendicular midpoint (8 pushes;
 exhaustion names the edge); clear segments emit the exact
-historical line, so clean graphs are provably untouched. The
+historical line, so clean graphs are provably untouched.
+Since 0.22.0 (`layout::route_edge`) the historical push side is
+tried first and, only when it fails, the other side and the same
+offsets from points a third along the segment — so wide fan-outs
+(4–9 long-labelled siblings) route while every graph that routed
+before keeps its exact bend. `mermaid::flowchart_to_tikz_fit(src,
+base_line, target_cm)` renders as written, measures the picture with
+`autolayout::measure_tikz`, and only when it is wider than the
+target wraps labels at word boundaries onto balanced `<br/>` lines
+(least lines, most even; the per-line budget is bisected to the
+largest that fits). No target, or a picture that fits, is
+byte-identical. The weaver passes the span width; the CLI
+(`ikat flowchart --width`) and `flowchart_to_tikz(src, width=)`
+expose it. The
 showcase Figure 1 re-laid under max-depth (reviewed, clean);
 the golden main paper never calls the emitter (precompiled
 mode), so it stays byte-identical by construction.
@@ -379,7 +392,16 @@ argument structs.
   fixed small padding (`\arraystretch`, `\extrarowheight` 1pt,
   `\tabcolsep` 7/4/3pt by level) that the rulers assume exactly.
   Decisions feed `BuildResult.notes`; a table that fits passes
-  through with its declared shape.
+  through with its declared shape. Since 0.22.0 a math cell is
+  measured from its rendered atoms (runs between relations priced
+  by the math-width model), not as one unbreakable `$…$` token, and
+  every table without a `table_specs` entry gets a cell-derived
+  spec: ragged-right `X` columns with `\hsize` weights from the p90
+  cell width (summing to the X count), `l`/`c` for short id/number
+  columns, a per-column floor at the widest unbreakable word, and
+  the equal split when the floors cannot all be paid. The landscape
+  decision is taken once and both the build note and the advisor's
+  reason describe the emitted page.
 - `esc.rs`: the Unicode→LaTeX map, `$…$` math protection (math
   passes through untouched), code/emphasis spans, IEEE section-
   number stripping. Custom and kept even if the block parser ever
@@ -416,7 +438,12 @@ at parse time, not at TeX time.
 - `texenv.rs`: scans any preamble into `(probe file, tlmgr
   package)` needs — the static half of the texliveonfly trick.
   Since stage R3 the subprocess half is `compile.rs` too (one
-  `kpsewhich` call to probe, one `tlmgr install` to fix).
+  `kpsewhich` call to probe, one `tlmgr install` to fix). Since
+  0.22.0 the `\bibliographystyle{S}` of a document that has a
+  `\bibliography` adds `S.bst` to the needs (`texenv::bibliography_style`,
+  tlmgr package via `bib_style_tlmgr`, e.g. `IEEEtran` → `ieeetran`);
+  without `--ensure-packages` a missing style stops the build in
+  `compile::require_bib_style` with one sentence naming both fixes.
 - `compile.rs`: the host driver — engine dispatch, the
   `pdflatex`/`bibtex` ladder, the tectonic and texres cascades, the
   one PDF-exists check, executable resolution through `PATH` +
@@ -496,7 +523,15 @@ it suggests `force` with no `width=`, since a filled plot has nothing
 to shrink; tables use row count × `\small` pitch and
 widest-cell-per-column × per-char width; precompiled
 pictures and external plot PDFs are unmeasurable and keep hand
-attrs. Policy (`[layout]`, new `LayoutPolicy` in `config.rs`):
+attrs. Geometry (0.22.0): both readers measure against
+`Config::geometry()` → `Geometry{columns, column_cm, textwidth_cm,
+textheight_cm}`, derived from `[document] columns`, the class or the
+template head (`PROBED_GEOMETRY`, calibrated with
+`\the\textwidth`/`\the\columnwidth`/`\the\textheight`) or
+`[document] margins`; an explicit `[layout]` key wins. A one-column
+document has `column_cm == textwidth_cm` and never gets a `*` float;
+a diagram the document declares `wide` keeps the wide span once it
+is 1.15× the column. Policy (`[layout]`, new `LayoutPolicy` in `config.rs`):
 pre-empt non-lead content over `page_frac` of the text height to
 `page`; the section lead is exempt with `lead_bonus_cm` extra
 budget; short tables/plots pin `force`, short diagrams sit `here`;
@@ -621,11 +656,16 @@ and MCP `spec_json` share one schema and one set of defaults: `diagrams`
 `table_captions` + `table_specs` (per-table colspecs),
 `title_thanks`/`author`, plus the full author front matter
 `authors`/`affiliations`/`author_affils` (M7.10: composed in
-doc.rs into one wrapped `\parbox` with numeric superscript marks;
-legacy scalar author keeps byte parity when `authors` is empty),
+doc.rs into one wrapped `\parbox` with numeric superscript marks,
+lines broken with `\endgraf` because `article`'s `\author` is not
+`\long`; legacy scalar author keeps byte parity when `authors` is empty),
 `bib_name`/`bib_style`/`bib_keys`
-(derived from the `.bib` via `--bib`, never frozen),
+(derived from the `.bib` via `--bib`, never frozen; since 0.22.0
+`bib_name` defaults to the `.bib` file stem and the file is staged
+into the outdir, so `\bibliography{refs}` resolves),
 `graphicspaths`, `preamble_override`/`preamble_append`/`skeleton`.
+Every text input (md/toml/spec/`.bib`, stdin, the string APIs, MCP)
+passes `unicode::strip_bom` first, so one leading U+FEFF is ignored.
 `spec_from_dict` is the one constructor; `to_json` round-trips
 it for `--spec` files. Registries are hand-owned — the spec, not
 the markdown, names captions — so renaming a caption cannot

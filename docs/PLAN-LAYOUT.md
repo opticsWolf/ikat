@@ -2,6 +2,17 @@
 
 Base: v0.21.0 (`dev`), branch `dev_layout`. Target version 0.22.0.
 
+**Done — shipped in 0.22.0.** Every issue below is fixed and its
+`tests/test_layout_review.py` marker removed (no xfail left):
+N-2, N-3, N-4, I-08, #12, I-10's QUICKREF header in L1a (plus a named
+error for a missing `.bst`); N-1 and I-01 label wrap in L1b; I-02,
+I-03 and I-01 `transform shape` in L2; I-04, I-05 and I-07 (option B:
+the cell-derived spec is the default for every auto-spec table) in
+L3. I-06 needed no L4: after L2 + L3 the review sets on two pages
+with 0 overfull in both geometries. Known leftovers: a split
+captionless table emits `\caption{ (continued)}` with a leading
+space. The table below is the 0.21.0 audit, kept as the record.
+
 ## 1 Where this comes from
 
 An external audit built a real review manuscript (3 mermaid diagrams,

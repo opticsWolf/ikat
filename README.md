@@ -35,7 +35,10 @@ no font mismatch between text and figures.
   deterministic layout. One box model serves every grammar: width
   from the widest label line, height from the real line count,
   group frames measured from their members and kept as obstacles,
-  siblings separated across a rank and ranks along it.
+  siblings separated across a rank and ranks along it. A diagram
+  wider than the span it is placed in wraps its long labels at word
+  boundaries to fit (`ikat flowchart --width W`,
+  `flowchart_to_tikz(src, width=)`); one that fits is untouched.
   Dispatch is on the header line; every grammar is strict
   (unknown statements are string errors). No Node.js, no browser,
   no SVG round-trip.
@@ -48,7 +51,15 @@ no font mismatch between text and figures.
   `outside-right` place it by hand. Anything else is a build error.
 - **Per-element spanning** (`ikat.toml`): one/two-column layout is not
   global — each element kind (diagram, plot, table) declares
-  `column` or `wide`, overridable per element from Markdown.
+  `column` or `wide`, overridable per element from Markdown. Float
+  sizing measures the document's own page (class, template head or
+  `[document] margins`), so a one-column `article` is never treated
+  like an IEEE column.
+- **Tables that fit**: pipe tables → `tabularx` with a column spec
+  derived from the cells (ragged-right, width-weighted `X` columns,
+  `l`/`c` for short columns; `table_specs` overrides it), then a
+  fit ladder: smaller type, a wider span, a landscape page, a split
+  with the header repeated.
 - **Compile** (`ikat.compile`): `pdflatex`/`bibtex` driver that turns
   the woven tree into PDF, with `tectonic` and `texres` engine
   options (`compile_pdf(..., engine=...)`, `--engine` on the
@@ -61,6 +72,10 @@ no font mismatch between text and figures.
   binary (`TECTONIC_EXE` or PATH; CI pins 0.17.0 by checksum),
   and the Python cascade falls back to it automatically wherever
   the embedded binding is absent. Wheels stay lean (feature off).
+  `--bib refs.bib` stages the file and names it
+  (`\bibliography{refs}`); a bibliography style the TeX install
+  lacks is reported before compiling, with the fix
+  (`--ensure-packages`, or `--bib-style plain|ieeetr|…`).
 
 ## Install
 
@@ -98,31 +113,39 @@ binary, bundle fetched on first run). Once a distribution exists,
 
 ```text
 ikat/
-  src/            Rust core (19 modules, pyo3 bindings in lib.rs):
+  src/            Rust core (34 files; pyo3 bindings in lib.rs,
+                  the native binary in main.rs):
                   md.rs (block splitter on pulldown-cmark, line
-                  numbers), mermaid.rs (flowcharts), sequence.rs
-                  (sequenceDiagram), state.rs (stateDiagram-v2),
-                  emit.rs (shared TikZ emission), table.rs,
-                  plot.rs (pgfplots + legend auto-placement),
-                  preset.rs (bar/line JSON presets),
-                  doc.rs (head/body assembly, author front matter),
-                  mathwidth.rs (TeX-calibrated display-math width),
-                  esc.rs (unicode/citations), config.rs (ikat.toml),
-                  autolayout.rs (float measuring + policy),
-                  layout.rs (shared 2D geometry),
-                  texenv.rs (package scan), tectonic.rs (engine),
-                  error.rs (line/column errors), md_spike.rs
-                  (parser-spike harness, tests only)
-  python/ikat/    thin wrappers: pipeline.py (fences/spans/floats),
-                  document.py (BuildSpec assembly), compile.py
-                  (pdflatex/tectonic driver), texenv.py
-                  (kpsewhich/tlmgr), cli.py (`ikat` script),
-                  mcp_server.py (FastMCP stdio), layout.py
-                  (suggest/apply/report for auto-layout),
-                  preset.py (chart preset files), standalone.py
-                  (single-fence figures), registry.py (one source
-                  of truth for CLI/MCP/API tools + the skill
-                  installer), skills/ (Agent Skills: ikat guide,
+                  numbers), mermaid.rs (flowcharts, label wrap),
+                  sequence.rs (sequenceDiagram), state.rs
+                  (stateDiagram-v2), emit.rs (shared TikZ emission),
+                  table.rs (column spec + fit ladder), plot.rs
+                  (pgfplots + legend auto-placement), preset.rs
+                  (bar/line JSON presets), doc.rs (head/body
+                  assembly, author front matter), document.rs
+                  (BuildSpec builds, file verification), model.rs
+                  (BuildSpec/BuildResult), pipeline.rs (fences,
+                  spans, floats), mathwidth.rs (TeX-calibrated math
+                  width), esc.rs + unicode.rs (escaping, unicode
+                  gate, BOM), config.rs (ikat.toml, derived page
+                  geometry), autolayout.rs (float measuring +
+                  policy), layout.rs (shared 2D geometry, edge
+                  routing), notes.rs, standalone.rs, templates.rs,
+                  texenv.rs (package + .bst scan), compile.rs
+                  (pdflatex/bibtex/tectonic/texres driver),
+                  tectonic.rs (embedded engine), render.rs (pdfium
+                  pages/overviews), cli.rs + console.rs (the
+                  command line), registry.rs + mcp.rs + skills.rs
+                  (agent tool registry, MCP server, skill
+                  installer), error.rs (line/column errors),
+                  md_spike.rs (parser-spike harness, tests only)
+  python/ikat/    thin wrappers over _core: pipeline.py,
+                  document.py, compile.py, texenv.py, cli.py
+                  (`ikat` script shim), mcp_server.py (FastMCP
+                  stdio), layout.py, preset.py, standalone.py,
+                  render.py (pdfium lookup), registry.py (tool
+                  table + skill installer, data from Rust),
+                  skills/ (Agent Skills: ikat guide,
                   ikat-api, ikat-cli, ikat-mcp — bundled in the wheel,
                   served as MCP resources)
   templates/      9 preamble heads + skeleton-plain, embedded in
@@ -130,7 +153,9 @@ ikat/
   tests/          pytest suite incl. the surface drift tests
                   (commands/flags/tools/skills pinned to the code)
   docs/           ARCHITECTURE.md, QUICKREF.md, ROADMAP.md,
-                  CHANGELOG.md, RESEARCH.md, FORMAT-DRAFT.md, PLAN-dev.md
+                  CHANGELOG.md, RESEARCH.md, FORMAT-DRAFT.md,
+                  PLAN-dev.md, PORT-TO-RUST.md, PLAN-RENDER.md,
+                  PLAN-LAYOUT.md
   examples/       mini.md starter + ikat-paper/ showcase (7-page
                   paper built by ikat itself), auto-proof/ (the
                   layout-bench corpus + the auto-layout showcase,
@@ -210,7 +235,7 @@ python -m ikat.mcp_server
 | standalone | `compile_standalone` / `wrap_standalone` / `fence_to_tikz` | `ikat standalone` | `standalone_figure` (.tex only) |
 | PDF pages → images | `render_pages(pdf, ...)` / `parse_page_spec(spec, n)` | `ikat render` | — (file output is CLI/API only, like `compile_pdf`) |
 | PDF pages → sheets | `render_overview(pdf, ...)` (`fmt="pdf"` = vector N-up) | `ikat overview` | — |
-| auto-layout | `suggest_layout` / `apply_layout` / `layout_report` | `ikat layout [--apply]` | `suggest_layout` (advisory; plots report-only); weaver auto-adapts inline diagrams since 0.13.2 and table fit (column / multi-column span / landscape page / split) since 0.13.7, fixes report on stderr; the showcase's float shapes stay untouched |
+| auto-layout | `suggest_layout` / `apply_layout` / `layout_report` | `ikat layout [--apply]` | `suggest_layout` (advisory; plots report-only); weaver auto-adapts inline diagrams since 0.13.2 and table fit (column / multi-column span / landscape page / split) since 0.13.7, measured against the document's own page geometry since 0.22.0; fixes report on stderr; the showcase's float shapes stay untouched |
 | check packages | `check_tex_env` | `ikat check` | `check_tex_packages` |
 | install packages | `ensure_tex_packages` | `ikat check --install` | `ensure_tex_packages` |
 | templates | `list_templates` / `template_path` / `template_preset` | `ikat templates` / `template` | `list_templates` / `get_template` |
@@ -366,6 +391,11 @@ minimal schemes (TinyTeX included) need at least:
 
 Precompiled-PDF figures need nothing beyond the base set — one
 reason to prefer them for journal submissions.
+
+`bibtex` also needs the document's `.bst`: the default style
+`IEEEtran.bst` ships in TeX Live's separate `ieeetran` package (not
+in TinyTeX), so install it, build with `--ensure-packages`, or pick
+a base style with `--bib-style plain|abbrv|unsrt|alpha|ieeetr`.
 
 ```bash
 tlmgr install amsmath amssymb tabularx graphicx hyperref lmodern \
