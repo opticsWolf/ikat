@@ -38,6 +38,12 @@ mod plot;
 mod layout;
 mod preset;
 mod registry;
+/// PDF page export and overview sheets (stage P1 of `docs/PLAN-RENDER.md`):
+/// the pdfium-backed core the `render`/`overview` verbs and the Python API
+/// wrap in P2. Compiled without the `render` feature too — the page-spec
+/// parser, the option types and the lookup order are pure and tested there;
+/// only the pdfium calls need the feature.
+pub mod render;
 /// The optional Rust MCP server (`mcp` feature): the registry over
 /// stdio, no Python or MCP SDK. `serve_stdio` is the entry point.
 #[cfg(feature = "mcp")]

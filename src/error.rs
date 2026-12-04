@@ -86,7 +86,7 @@ impl std::error::Error for Error {}
 // the Python error classes (stage R6)
 // ────────────────────────────────────────────────────────────────
 
-/// The five exception classes the Python surface raises, decided here.
+/// The six exception classes the Python surface raises, decided here.
 ///
 /// Before R6 two of them lived in Python (`class CompileError(RuntimeError)`
 /// in `python/ikat/compile.py`, `SkillNotFound(KeyError)` in
@@ -95,6 +95,10 @@ impl std::error::Error for Error {}
 /// place a `PyErr` is built, so a call site picks a kind and cannot
 /// pick a different class by accident, and the Python modules only
 /// re-export the objects.
+///
+/// `Pdfium` joined in stage P1 of the render plan: a missing or unusable
+/// pdfium library is `PdfiumNotFound`, a `RuntimeError` whose message says
+/// where the lookup looked and how to fetch the library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
     /// Bad input or a violated rule: `ValueError`.
@@ -107,6 +111,8 @@ pub enum ErrorKind {
     NotFound,
     /// Any other host I/O failure: `OSError`.
     Io,
+    /// pdfium missing or unusable: `PdfiumNotFound`, a `RuntimeError`.
+    Pdfium,
 }
 
 impl ErrorKind {
@@ -119,6 +125,7 @@ impl ErrorKind {
             Self::Skill => "SkillNotFound",
             Self::NotFound => "FileNotFoundError",
             Self::Io => "OSError",
+            Self::Pdfium => "PdfiumNotFound",
         }
     }
 }
@@ -130,6 +137,10 @@ impl ErrorKind {
 pyo3::create_exception!(_core, CompileError, pyo3::exceptions::PyRuntimeError);
 #[cfg(feature = "python")]
 pyo3::create_exception!(_core, SkillNotFound, pyo3::exceptions::PyKeyError);
+// A `RuntimeError` like `CompileError`, and separate from it: a missing
+// pdfium is fixable by fetching the library, a failed TeX run is not.
+#[cfg(feature = "python")]
+pyo3::create_exception!(_core, PdfiumNotFound, pyo3::exceptions::PyRuntimeError);
 
 #[cfg(feature = "python")]
 impl ErrorKind {
@@ -142,6 +153,7 @@ impl ErrorKind {
             Self::Skill => SkillNotFound::new_err(message),
             Self::NotFound => pyo3::exceptions::PyFileNotFoundError::new_err(message),
             Self::Io => pyo3::exceptions::PyOSError::new_err(message),
+            Self::Pdfium => PdfiumNotFound::new_err(message),
         }
     }
 }
@@ -331,6 +343,7 @@ mod tests {
         assert_eq!(Skill.name(), "SkillNotFound");
         assert_eq!(NotFound.name(), "FileNotFoundError");
         assert_eq!(Io.name(), "OSError");
+        assert_eq!(Pdfium.name(), "PdfiumNotFound");
     }
 }
 

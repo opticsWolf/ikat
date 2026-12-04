@@ -44,6 +44,16 @@ schemars = "1.2"
 # shipped surface; this is the no-Python path.
 rmcp = { version = "3.11", optional = true, default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1", optional = true, features = ["rt-multi-thread"] }
+# PDF page rasterising and N-up sheets (stage P1 of the render plan).
+# Dynamic loading only: the crate carries pre-generated bindings and dlopen()s
+# the library, so nothing C/C++ is needed at build time and `static`/`bindings`
+# (bindgen) stay off. `pdfium_latest` pins the binding set to pdfium build
+# 8125, the same build `scripts/fetch_pdfium.py` downloads. `image_latest` is
+# left off so pdfium-render does not pull its own `image` copy.
+pdfium-render = { version = "0.9", optional = true, default-features = false, features = ["pdfium_latest", "thread_safe"] }
+# Image encoding for the raster exports. Three encoders, no decoders and no
+# rayon: png (lossless), jpeg (`--quality`), webp (lossless, pure Rust).
+image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "webp"] }
 
 [dev-dependencies]
 # Integration tests build a `BuildSpec` and hand it to the binary as
@@ -69,6 +79,10 @@ tectonic = ["dep:tectonic"]
 # The optional Rust MCP server (`src/mcp.rs`): the registry tools served
 # over stdio by `rmcp`, no Python or MCP SDK involved.
 mcp = ["dep:rmcp", "dep:tokio"]
+# PDF page export and overview sheets (`src/render.rs`): pdfium loaded at
+# run time plus the image encoders. Off by default so a wheel or a plain
+# `cargo test` that does not want ~5 MB of pdfium keeps its dependency graph.
+render = ["dep:pdfium-render", "dep:image"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tectonic = { version = "0.17.0", optional = true }
