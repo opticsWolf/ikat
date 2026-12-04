@@ -1,0 +1,9 @@
+[document]
+class = "article"
+columns = 1
+
+[spans]
+diagram = "wide"
+
+[layout]
+auto_adapt = true

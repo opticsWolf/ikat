@@ -1,0 +1,10 @@
+[document]
+class = "article"
+class_options = ["twocolumn"]
+columns = 2
+
+[spans]
+diagram = "wide"
+
+[layout]
+auto_adapt = true
