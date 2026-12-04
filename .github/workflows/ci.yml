@@ -38,7 +38,10 @@ jobs:
       - name: Rust tests
         run: cargo test --locked
       - name: Build module
-        run: '"$VENV_BIN"/python -m maturin develop'
+        # --release: a debug build also searches vendor/pdfium/ (a dev
+        # convenience in src/render.rs), which the shipped lookup does
+        # not, and test_render pins the shipped lookup.
+        run: '"$VENV_BIN"/python -m maturin develop --release'
       - name: Fetch pdfium
         # The PDF tests need the library at run time; tests/conftest.py
         # finds it in vendor/pdfium/<platform>/ and fails the session
