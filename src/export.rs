@@ -53,7 +53,8 @@ pub struct ExportInput<'a> {
     /// Relative path → bytes, written into the work dir: local figures,
     /// plot PDFs, a `.bst` the build needs.
     pub assets: Vec<(String, Vec<u8>)>,
-    /// `pdflatex` | `tectonic` | `texres`.
+    /// `pdflatex` | `tectonic` | `texres`, plus `typst` when the `typst`
+    /// feature is built.
     pub engine: &'a str,
     /// Probe the preamble and `tlmgr install` what is missing.
     pub ensure_packages: bool,

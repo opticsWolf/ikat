@@ -7,7 +7,15 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
-## Unreleased
+## v0.23.0 — a document IR, and PDF bytes in memory
+
+The stages of `docs/PLAN-BACKEND.md` (B0, B1a, B1b, B2). The weave now goes
+through a document IR (blocks, then inline spans) before any LaTeX is
+written, with output byte-identical to 0.22.0: the showcase golden, the 11
+port fixtures, the review fixture and `examples/regen` do not move. Rust hosts
+get `markdown_to_pdf`, and an experimental `typst` cargo feature measures a
+second, in-process backend. The wheel, the CLI and the default build are
+unchanged; nothing in them links Typst.
 
 ### Document IR (B1 of `PLAN-BACKEND.md`)
 - The block-level document IR (stage B1a of `docs/PLAN-BACKEND.md`): `src/ir/`
@@ -68,7 +76,9 @@ are the roadmap's — history lives here now, planning in
   caller's files, with no package downloads. Everything outside the subset is
   a named error at its manuscript line — mermaid fences, registered plots,
   `{span}`/`{pos}`/`{width}` table placement, a LaTeX skeleton or preamble,
-  and unconverted math — never a silent drop.
+  and unconverted math — never a silent drop. Pages are numbered, and a text
+  run that opens with a number and a dot (`1. Generate …`) is escaped so it
+  stays text instead of becoming a Typst list item.
 - `export::markdown_to_pdf` accepts engine `"typst"` when the feature is
   built: the same manifest, assets and `.bib`, no temp work dir. Without the
   feature the name stays an unknown engine.
@@ -76,6 +86,8 @@ are the roadmap's — history lives here now, planning in
   run times: no diagrams, no plots) built by both backends, plus the
   measurements and the go/no-go evidence in `docs/PLAN-BACKEND.md` §B2
   results. Nothing in the default build, and no existing output, changes.
+  CI's `test` job runs `cargo test --features typst --lib typst` on all three
+  systems.
 
 ## v0.22.0 — layout: the page you have
 

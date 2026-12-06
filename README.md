@@ -76,6 +76,14 @@ no font mismatch between text and figures.
   (`\bibliography{refs}`); a bibliography style the TeX install
   lacks is reported before compiling, with the fix
   (`--ensure-packages`, or `--bib-style plain|ieeetr|…`).
+- **Rust host API** (0.23.0, `docs/PLAN-BACKEND.md`):
+  `ikat::markdown_to_pdf(ExportInput)` takes manuscript and
+  `ikat.toml` text, a `BuildSpec`, optional `.bib` text and figure
+  bytes, and returns the PDF bytes, the source and the notes; ikat
+  makes and removes its own work dir. An experimental `typst` cargo
+  feature (off by default, not in the wheel) adds engine `"typst"`:
+  in-process PDF with no TeX install, for documents without diagrams
+  or plots, at the cost of ~45 MiB in the host binary.
 
 ## Install
 
@@ -113,7 +121,7 @@ binary, bundle fetched on first run). Once a distribution exists,
 
 ```text
 ikat/
-  src/            Rust core (34 files; pyo3 bindings in lib.rs,
+  src/            Rust core (40 files; pyo3 bindings in lib.rs,
                   the native binary in main.rs):
                   md.rs (block splitter on pulldown-cmark, line
                   numbers), mermaid.rs (flowcharts, label wrap),
@@ -122,7 +130,11 @@ ikat/
                   table.rs (column spec + fit ladder), plot.rs
                   (pgfplots + legend auto-placement), preset.rs
                   (bar/line JSON presets), doc.rs (head/body
-                  assembly, author front matter), document.rs
+                  assembly, author front matter), ir/ (document
+                  IR: blocks, inline spans, the LaTeX renderer,
+                  parity test), export.rs (markdown_to_pdf, PDF
+                  bytes in memory), typst_backend.rs (opt-in
+                  `typst` feature, experimental), document.rs
                   (BuildSpec builds, file verification), model.rs
                   (BuildSpec/BuildResult), pipeline.rs (fences,
                   spans, floats), mathwidth.rs (TeX-calibrated math
@@ -155,7 +167,7 @@ ikat/
   docs/           ARCHITECTURE.md, QUICKREF.md, ROADMAP.md,
                   CHANGELOG.md, RESEARCH.md, FORMAT-DRAFT.md,
                   PLAN-dev.md, PORT-TO-RUST.md, PLAN-RENDER.md,
-                  PLAN-LAYOUT.md
+                  PLAN-LAYOUT.md, PLAN-BACKEND.md
   examples/       mini.md starter + ikat-paper/ showcase (7-page
                   paper built by ikat itself), auto-proof/ (the
                   layout-bench corpus + the auto-layout showcase,

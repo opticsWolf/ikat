@@ -1,7 +1,7 @@
 # PLAN-BACKEND — PDF without TeX, and a document IR
 
-Base: v0.22.0 (`main`). Status: B0, B1a and B1b are implemented; B2 is a
-measured spike behind the `typst` feature (§9). The go/no-go decision on it is
+Base: v0.22.0 (`main`). Status: shipped in 0.23.0 — B0, B1a and B1b are
+implemented; B2 is a measured spike behind the `typst` feature (§9). The go/no-go decision on it is
 still open — the evidence is in §9, the decision is not made here.
 
 ## 1 Where this comes from
@@ -275,10 +275,13 @@ listed in the B2 dispatch report. Typst sets the note in **2 pages**, LaTeX in
 | Footnote | `¹` marker, note at the bottom of page 1, correct text | same |
 | Fonts | Libertinus Serif 10 pt + New CM Math, 6.5 in measure | Computer Modern 10 pt, visibly narrower measure |
 | Lists | the five numbered steps run into one paragraph | the same |
+| Page numbers | centred at the foot (added in review) | centred at the foot |
 
 Two rows deserve a note. The list collapse is **inherited**, not new: `md::blocks()`
 lowers lists to paragraph text (the 0.13.3 compat rule), so both backends print
-them run-in; a list node in the IR would fix both. And the page-count difference
+them run-in; a list node in the IR would fix both. (The spike as first measured
+set that paragraph as a one-item Typst list, because it opens with `1.`; the
+review escapes a leading number-and-dot, so it is now run-in text as in LaTeX.) And the page-count difference
 is geometry, not density: the Typst template's 6.5 in measure against ikat's
 derived LaTeX measure.
 

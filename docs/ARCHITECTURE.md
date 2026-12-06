@@ -1,7 +1,8 @@
 # ikat architecture
 
-Version 0.19.0 · stage R6 of `docs/PORT-TO-RUST.md` (port complete) ·
-379 cargo + 183 pytest green.
+Version 0.23.0: the stages B0–B2 of `docs/PLAN-BACKEND.md` (document IR,
+host API, Typst spike) ·
+port complete since stage R6 of `docs/PORT-TO-RUST.md`.
 
 Per-module test counts are deliberately not recorded here — they go
 stale every release that adds a test, which is every release.
@@ -458,7 +459,7 @@ argument structs.
 - `typst_backend.rs` (stage B2, `#[cfg(feature = "typst")]`): the second
   backend over the same IR — `ir_to_typst` plus `typst_to_pdf`, one
   single-column template, named errors for everything outside the subset.
-  §3.9 above is the contract; `docs/PLAN-BACKEND.md` §B2 results is the
+  §3.9 below is the contract; `docs/PLAN-BACKEND.md` §B2 results is the
   evidence.
 - `doc.rs`: `convert()`, the document assembler. Lowers the
   manuscript to `ir` nodes, walks them (`emit_latex`), dispatches
@@ -666,10 +667,11 @@ halves:
 - `ir_to_typst(&[ir::Node], &BuildSpec) -> Result<String, Error>` walks the
   *same* IR the LaTeX emitter walks, one arm per `Block`, and writes one
   single-column template: title block, unnumbered `Abstract` heading,
-  `1`/`1.1` numbered headings, a lettered appendix, justified paragraphs in
-  Libertinus Serif with New Computer Modern Math. Inline content goes through
-  `ir::inline::parse` and a Typst renderer for `Span` — `Text` escapes the
-  markup characters, `Code` becomes `#raw(…)`, `Math` goes through MiTeX,
+  `1`/`1.1` numbered headings, a lettered appendix, numbered pages, justified
+  paragraphs in Libertinus Serif with New Computer Modern Math. Inline content
+  goes through `ir::inline::parse` and a Typst renderer for `Span` — `Text`
+  escapes the markup characters (and a run that opens with `1.` gets `1\.`, so
+  a paragraph, heading or cell never turns into a Typst list item), `Code` becomes `#raw(…)`, `Math` goes through MiTeX,
   `Strong`/`Emph` wrap, `Cite` renders `@key` with the author prefix kept as
   text, and `[^label]` in a `Text` run becomes `#footnote[…]` from
   `notes::read_fn`. Tables become `#table(…)` (header row repeating via

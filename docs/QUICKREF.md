@@ -1,6 +1,6 @@
 # ikat — Quick Reference
 
-**v0.22.0 · md → tex/pdf pipeline, Rust core + thin Python**
+**v0.23.0 · md → tex/pdf pipeline, Rust core + thin Python**
 
 ## Showcase paper
 
@@ -14,6 +14,7 @@ pip install ikat                     # users: published wheel (add "ikat[mcp]" f
 uv venv .venv && uv pip install -p .venv maturin pytest "mcp>=1,<2"
 VIRTUAL_ENV=$PWD/.venv maturin develop   # builds ikat._core in place
 cargo test                               # Rust tests (add --features cli,mcp,render for all)
+cargo test --features typst --lib typst  # the experimental Typst backend (slow first build)
 .venv/Scripts/pytest tests/              # pytest (pytest tests/ elsewhere)
 ```
 
@@ -448,6 +449,26 @@ MCP (`python -m ikat.mcp_server`, stdio): `weave_document`,
 `list_templates`, `get_template`, `list_skeletons`,
 `get_skeleton`, `version`. `compile_pdf` is CLI-only.
 
+## Rust host API (since 0.23.0)
+
+```rust
+use ikat::{markdown_to_pdf, BuildSpec, ExportInput};
+let out = markdown_to_pdf(ExportInput {
+    md, toml, spec: BuildSpec::default(), bib: Some(bib_text),
+    assets: vec![("figs/a.png".into(), png_bytes)],   // relative, no `..`
+    engine: "pdflatex",            // | tectonic | texres | typst (feature)
+    ensure_packages: false,
+})?;                               // out.pdf, out.source, out.notes
+```
+
+Errors: `ExportError::{Weave, Engine, Asset, Io, Compile}`; an unknown
+engine or a bad asset path is refused before anything is written; a
+failed compile keeps the work dir and returns its path + log tail.
+`--features typst` (off by default): in-memory Typst PDF, no TeX, no
+work dir; mermaid, plots, `{span}`/`{pos}`/`{width}` and LaTeX
+preambles are named errors. Evidence and go/no-go:
+`PLAN-BACKEND.md` §9.
+
 ## TeX needed
 
 `pdflatex` (+ `bibtex` with a `.bib`); minimal set: `amsmath
@@ -467,7 +488,8 @@ arXiv: ship `.tex` + `.bbl` + figure PDFs, no class/style files.
 
 ## CI / release
 
-Push/PR: `test` (cargo + pytest, ubuntu/windows/macos) and `tex`
+Push/PR: `test` (cargo + pytest + the `typst` feature's tests,
+ubuntu/windows/macos) and `tex`
 (ubuntu TeX Live builds demo + showcase paper, zero undefined
 citations). Tag `v*` (must equal both package versions):
 PyPI wheels + crates.io publish in parallel
@@ -476,4 +498,5 @@ PyPI wheels + crates.io publish in parallel
 *Full docs: `ARCHITECTURE.md` (split + module map),
 `ROADMAP.md` (status + engine ladder), `CHANGELOG.md`
 (per-version history), `RESEARCH.md`, `FORMAT-DRAFT.md`
-(float/skeleton spec).*
+(float/skeleton spec), `PLAN-BACKEND.md` (document IR, host API,
+Typst spike).*

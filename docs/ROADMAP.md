@@ -9,7 +9,9 @@ a thin host), PDF page export and overview sheets ship behind the
 `render` feature (0.21.0, `docs/PLAN-RENDER.md`), and the layout
 stages of `docs/PLAN-LAYOUT.md` are done (0.22.0: build correctness,
 diagram routing and label wrap, document-derived geometry, tables
-sized from their cells). See "Rust core, render, layout" below.
+sized from their cells). 0.23.0 (2026-12-06) adds the document IR and
+the Rust host API of `docs/PLAN-BACKEND.md`, plus a measured, opt-in
+Typst spike. See "Rust core, render, layout, IR" below.
 
 Status 2026-11-09 (0.13.6): through M7.10b done —
 TeX-calibrated display-math width (M7.8b), MCP schema fidelity +
@@ -598,7 +600,7 @@ bench corpus keeps complete front matter.
   char-boundary panic fix. Showcase regenerated: 58 → 1 overfull,
   same page count.
 
-## Rust core, render, layout (0.14.0 → 0.22.0)
+## Rust core, render, layout, IR (0.14.0 → 0.23.0)
 
 - **0.14.0 – 0.20.0 — the Rust port** (`docs/PORT-TO-RUST.md`,
   stages R0–R6): port oracle and optional pyo3 (R0), pure text layer
@@ -618,6 +620,12 @@ bench corpus keeps complete front matter.
   default. The review benchmark sets on two pages with 0 overfull in
   one and two columns; the showcase changes only its eight `tabularx`
   spec lines.
+- **0.23.0 — document IR and host API** (`docs/PLAN-BACKEND.md`, stages
+  B0–B2): `markdown_to_pdf` for Rust hosts (PDF bytes in memory); the weave
+  lowers to block nodes and inline spans before LaTeX, byte-identical and
+  pinned by a differential test; an opt-in `typst` feature measured as a
+  second backend (2.5 ms vs 1.45 s per document, +45 MiB per host binary,
+  no diagrams or plots). The go/no-go on Typst is open (§9 of the plan).
 
 ## Watch: TeXres — a Rust TeX distribution (2026-10-27)
 
