@@ -37,6 +37,13 @@ jobs:
           "$VENV_BIN"/python -m pip install -q "maturin>=1.15,<2" "pytest>=8" "mcp>=1,<2"
       - name: Rust tests
         run: cargo test --locked
+      - name: Typst spike
+        # Stage B2 of docs/PLAN-BACKEND.md: the in-process Typst backend and
+        # the measurements that decide whether it stays. Off by default, so
+        # this is the only job that compiles it; `--lib typst` runs the
+        # backend's own tests (escaping, spans, the named errors, the fixture
+        # end to end, coverage) and nothing else.
+        run: cargo test --features typst --lib typst
       - name: Build module
         # --release: a debug build also searches vendor/pdfium/ (a dev
         # convenience in src/render.rs), which the shipped lookup does
