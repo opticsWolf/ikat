@@ -1,0 +1,6 @@
+# A minimal document, so the fixture needs no `[document]` table: the
+# defaults (article, one column) are exactly the single-column template the
+# Typst backend writes.
+[document]
+class = "article"
+columns = 1

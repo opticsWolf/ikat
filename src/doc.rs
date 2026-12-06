@@ -161,7 +161,7 @@ fn figure_block(
     ))
 }
 
-fn strip_section_number(head: &str) -> String {
+pub(crate) fn strip_section_number(head: &str) -> String {
     // Strip a leading `N. ` or `N.M ` marker (IEEE classes number
     // sections themselves). Anything else passes through untouched.
     let b = head.as_bytes();

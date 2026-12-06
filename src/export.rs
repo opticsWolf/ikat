@@ -59,14 +59,17 @@ pub struct ExportInput<'a> {
     pub ensure_packages: bool,
 }
 
-/// What a successful build hands back: the PDF bytes, the `.tex` that
-/// produced them, and the weave's adaptation notes.
+/// What a successful build hands back: the PDF bytes, the document source
+/// that produced them, and the weave's adaptation notes.
 #[derive(Debug, Clone)]
 pub struct ExportOutput {
     /// The compiled PDF, in memory.
     pub pdf: Vec<u8>,
-    /// The whole `.tex` document the engine was given.
-    pub tex: String,
+    /// The whole document the engine was given: the `.tex` for a TeX engine,
+    /// or the Typst source when the `typst` feature built it (B2 of
+    /// `docs/PLAN-BACKEND.md`). Either way it is the source of what the PDF
+    /// renders, so a host can save it next to the PDF.
+    pub source: String,
     /// Weave notes plus the bibliography note: what a CLI would print on
     /// stderr, so the host can surface the same information.
     pub notes: Vec<String>,
@@ -112,7 +115,7 @@ impl fmt::Display for ExportError {
                 f,
                 "unknown engine {} ({})",
                 crate::error::py_repr(name),
-                crate::compile::ENGINES.join("|")
+                engines().join("|")
             ),
             Self::Asset(message) => write!(f, "asset refused: {message}"),
             Self::Io(message) => write!(f, "io failed: {message}"),
@@ -125,7 +128,12 @@ impl fmt::Display for ExportError {
                 if !log_tail.is_empty() {
                     write!(f, "\nengine log (last lines):\n{log_tail}")?;
                 }
-                write!(f, "\nwork dir kept: {}", document::path_str(workdir))
+                // The in-process Typst build has no work dir to keep, so the
+                // line is absent rather than empty.
+                if !workdir.as_os_str().is_empty() {
+                    write!(f, "\nwork dir kept: {}", document::path_str(workdir))?;
+                }
+                Ok(())
             }
         }
     }
@@ -138,11 +146,82 @@ impl std::error::Error for ExportError {}
 ///
 /// The weave is `document::build_document` (which resolves local figures
 /// against the work dir filled from `input.assets`), the compile is
-/// `compile::compile_pdf`, and the `.tex` rides back out with the PDF so
-/// a host can save the source of what it just rendered.
+/// `compile::compile_pdf`, and the source rides back out with the PDF so a
+/// host can save the source of what it just rendered.
+///
+/// Engine `typst` — only when the `typst` feature is built — takes the other
+/// path: the same slots (assets, `.bib`) but no work dir at all, because the
+/// Typst compiler reads from an in-memory world. Everything else, including
+/// the asset-name rules and the refusal order, is shared.
 pub fn markdown_to_pdf(input: ExportInput<'_>) -> Result<ExportOutput, ExportError> {
+    if input.engine == "typst" {
+        #[cfg(feature = "typst")]
+        return typst_build(&input);
+        // Without the feature it is an unknown engine, refused before
+        // anything is written — the same answer a typo gets.
+        #[cfg(not(feature = "typst"))]
+        return Err(ExportError::Engine(input.engine.to_string()));
+    }
     let (workdir, result) = prepare(&input)?;
     finish(&input, workdir, result)
+}
+
+/// The engine names this build accepts: the TeX drivers, plus `typst` when
+/// the feature is compiled in.
+fn engines() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = crate::compile::ENGINES.to_vec();
+    #[cfg(feature = "typst")]
+    names.push("typst");
+    names
+}
+
+/// The `typst` engine's build: weave, render the IR as Typst, compile in
+/// memory.
+///
+/// No temp work dir: [`crate::typst_backend::typst_to_pdf`] takes the assets
+/// as bytes, so nothing is written anywhere. The `.bib` is staged by name
+/// (which is all `#bibliography` needs) and its keys become the citation
+/// filter, exactly as the TeX path does it.
+#[cfg(feature = "typst")]
+fn typst_build(input: &ExportInput<'_>) -> Result<ExportOutput, ExportError> {
+    for (name, _) in &input.assets {
+        checked_name(name)?;
+    }
+    let bib = bib_name(input);
+    if let Some(name) = &bib {
+        checked_name(&bib_file(name))?;
+    }
+    crate::notes::clear();
+    let mut spec = input.spec.clone();
+    if let Some(name) = &bib {
+        let source = input.bib.unwrap_or_default();
+        spec.bib_keys = crate::table::bib_keys_of(source).into();
+        spec.bib_name = name.clone();
+    }
+    let nodes =
+        crate::ir::lower(input.md, &spec).map_err(|error| ExportError::Weave(error.to_string()))?;
+    let source = crate::typst_backend::ir_to_typst(&nodes, &spec)
+        .map_err(|error| ExportError::Weave(error.to_string()))?;
+    let mut files: Vec<(String, Vec<u8>)> = input.assets.clone();
+    if let Some(name) = bib {
+        let text = input.bib.unwrap_or_default();
+        // The same newline rule the staged `.bib` gets, so a citation reads
+        // the same on every platform.
+        files.push((
+            bib_file(&name),
+            document::platform_newlines(text).as_bytes().to_vec(),
+        ));
+    }
+    let pdf = crate::typst_backend::typst_to_pdf(&source, &files).map_err(|message| {
+        ExportError::Compile {
+            message,
+            workdir: PathBuf::new(),
+            log_tail: String::new(),
+        }
+    })?;
+    let mut notes = Vec::new();
+    crate::notes::drain_into(&mut notes);
+    Ok(ExportOutput { pdf, source, notes })
 }
 
 /// Compile the staged work dir and read its PDF back out.
@@ -179,7 +258,7 @@ fn finish(
     let _ = std::fs::remove_dir_all(&workdir);
     Ok(ExportOutput {
         pdf: pdf?,
-        tex: result.tex,
+        source: result.tex,
         notes,
     })
 }
@@ -575,12 +654,38 @@ mod tests {
         with_engine.assets = vec![("probe.txt".to_string(), b"y".to_vec())];
         let error = prepare_in(&with_engine, &dir).unwrap_err();
         assert!(matches!(&error, ExportError::Engine(name) if name == "xelatex"), "got {error:?}");
-        assert_eq!(
-            error.to_string(),
-            "unknown engine 'xelatex' (pdflatex|tectonic|texres)"
+        // The list is the engines this build accepts, so the assertion is on
+        // the message shape and on the TeX list that never moves.
+        assert!(
+            error.to_string().starts_with("unknown engine 'xelatex' (pdflatex|tectonic|texres"),
+            "got: {error}"
         );
+        #[cfg(not(feature = "typst"))]
+        assert_eq!(error.to_string(), "unknown engine 'xelatex' (pdflatex|tectonic|texres)");
         assert!(leftovers(&dir).is_empty(), "a refused engine reached disk");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `typst` is an engine only when the feature is built; without it the
+    /// name is refused by the same check, before anything is written.
+    #[cfg(not(feature = "typst"))]
+    #[test]
+    fn the_typst_engine_is_unknown_without_the_feature() {
+        let dir = root("typst-off");
+        let mut with_engine = input("# T\n\nBody.\n", None);
+        with_engine.engine = "typst";
+        with_engine.assets = vec![("probe.txt".to_string(), b"y".to_vec())];
+        let error = prepare_in(&with_engine, &dir).unwrap_err();
+        assert!(matches!(&error, ExportError::Engine(name) if name == "typst"), "got {error:?}");
+        assert!(leftovers(&dir).is_empty(), "a refused engine reached disk");
+        let _ = std::fs::remove_dir_all(&dir);
+        // The public entry refuses it too, with the same error.
+        let mut direct = input("# T\n\nBody.\n", None);
+        direct.engine = "typst";
+        assert!(matches!(
+            markdown_to_pdf(direct).unwrap_err(),
+            ExportError::Engine(_)
+        ));
     }
 
     /// The compile-failure rule, on a real failure: a missing engine
@@ -670,14 +775,61 @@ mod tests {
             String::from_utf8_lossy(&out.pdf[..out.pdf.len().min(16)])
         );
         assert!(
-            out.tex.contains("\\bibliography{refs}") && out.tex.contains("\\cite{doe2026}"),
-            "the tex must carry the citation, got:\n{}",
-            out.tex
+            out.source.contains("\\bibliography{refs}") && out.source.contains("\\cite{doe2026}"),
+            "the source must carry the citation, got:\n{}",
+            out.source
         );
         assert!(
             out.pdf.len() > 1000,
             "suspiciously small PDF: {} bytes",
             out.pdf.len()
         );
+    }
+
+    // ── the typst engine (B2 of PLAN-BACKEND.md) ────────────────
+
+    /// The point of the feature: PDF bytes with no TeX, no work dir and no
+    /// binary outside this process.
+    #[cfg(feature = "typst")]
+    #[test]
+    fn the_typst_engine_builds_in_memory_with_no_work_dir() {
+        let dir = root("typst-e2e");
+        let mut with_engine = input(
+            "# Host API\n\n## Abstract\nShort.\n\n## 1. Intro\n\n\
+             A paragraph citing [`doe2026`] with **bold** and $x^2$.\n\n\
+             $$\\sum_{i=1}^{n} i$$\n\n| A | B |\n|---|---|\n| 1 | 2 |\n",
+            Some(BIB),
+        );
+        with_engine.engine = "typst";
+        with_engine.spec.table_captions = vec!["A table.".to_string()];
+        let out = markdown_to_pdf(with_engine).unwrap();
+        assert!(out.pdf.starts_with(b"%PDF-"), "not a PDF");
+        // The returned source is Typst, not LaTeX, and it carries what the
+        // manuscript said.
+        assert!(out.source.contains("#bibliography(\"refs.bib\")"), "{}", out.source);
+        assert!(out.source.contains("@doe2026"), "{}", out.source);
+        assert!(!out.source.contains("\\documentclass"), "{}", out.source);
+        // Nothing was staged on disk — there is no work dir to look at.
+        assert!(leftovers(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The named errors cross the export boundary as weave errors, so a host
+    /// sees them the same way it sees a dangling citation key.
+    #[cfg(feature = "typst")]
+    #[test]
+    fn a_diagram_stops_a_typst_build() {
+        let mut with_engine = input(
+            "# Host API\n\n## 1. Intro\n\n```mermaid\ngraph TD\nA --> B\n```\n",
+            None,
+        );
+        with_engine.engine = "typst";
+        let error = markdown_to_pdf(with_engine).unwrap_err();
+        assert!(error.to_string().starts_with("weave failed: "), "got: {error}");
+        assert!(
+            error.to_string().contains("mermaid diagrams are not supported"),
+            "got: {error}"
+        );
+        assert!(error.to_string().contains("line 5"), "got: {error}");
     }
 }

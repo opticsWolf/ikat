@@ -54,6 +54,21 @@ pdfium-render = { version = "0.9", optional = true, default-features = false, fe
 # Image encoding for the raster exports. Three encoders, no decoders and no
 # rayon: png (lossless), jpeg (`--quality`), webp (lossless, pure Rust).
 image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "webp"] }
+# The Typst spike (stage B2 of PLAN-BACKEND.md): an in-process second PDF
+# backend. `typst` is the compiler (World, Source, comemo), `typst-pdf` the
+# exporter, `typst-assets` the bundled fonts (feature `fonts`) so no font
+# file is vendored in the repo, and `mitex` converts LaTeX math to Typst
+# math. All four are off unless `--features typst`; nothing in the default
+# dependency graph pulls them (`cargo tree` without features is Typst-free).
+typst = { version = "0.15", optional = true, default-features = false }
+typst-pdf = { version = "0.15", optional = true }
+# `typst` does not re-export the layout crate, but `typst::compile` is generic
+# over its output type: a PDF build asks for a `PagedDocument`, so the type has
+# to be nameable here. Same version, already in `typst`'s own graph — this line
+# adds no crate that the feature did not already pull.
+typst-layout = { version = "0.15", optional = true }
+typst-assets = { version = "0.15", optional = true, features = ["fonts"] }
+mitex = { version = "0.2", optional = true }
 
 [dev-dependencies]
 # Integration tests build a `BuildSpec` and hand it to the binary as
@@ -83,6 +98,11 @@ mcp = ["dep:rmcp", "dep:tokio"]
 # run time plus the image encoders. Off by default so a wheel or a plain
 # `cargo test` that does not want ~5 MB of pdfium keeps its dependency graph.
 render = ["dep:pdfium-render", "dep:image"]
+# The Typst spike (`src/typst_backend.rs`, stage B2 of PLAN-BACKEND.md):
+# an in-process second PDF backend for simple documents, and the
+# measurement harness behind the go/no-go. Never on by default — it is
+# the whole of `typst`, `typst-pdf`, the bundled fonts and MiTeX.
+typst = ["dep:typst", "dep:typst-pdf", "dep:typst-layout", "dep:typst-assets", "dep:mitex"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tectonic = { version = "0.17.0", optional = true }

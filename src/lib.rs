@@ -65,6 +65,11 @@ mod templates;
 mod unicode;
 #[cfg(all(feature = "tectonic", target_os = "linux"))]
 mod tectonic;
+/// The Typst backend (stage B2 of `docs/PLAN-BACKEND.md`): the IR walked a
+/// second time into Typst markup, and an in-memory compile against the
+/// bundled fonts. Behind `typst`; the default build links none of it.
+#[cfg(feature = "typst")]
+pub mod typst_backend;
 mod texenv;
 
 /// Whole builds from files on disk, no Python in the loop: the native
