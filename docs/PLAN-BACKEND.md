@@ -1,6 +1,8 @@
 # PLAN-BACKEND — PDF without TeX, and a document IR
 
-Base: v0.22.0 (`main`). Status: **proposal**, nothing implemented.
+Base: v0.22.0 (`main`). Status: B0, B1a and B1b are implemented; B2 is a
+measured spike behind the `typst` feature (§9). The go/no-go decision on it is
+still open — the evidence is in §9, the decision is not made here.
 
 ## 1 Where this comes from
 
@@ -184,3 +186,162 @@ Diagrams and plots in Typst (via Typst packages such as `cetz` /
 | Decision | B2 | — |
 
 B0 and B1a are independent and can run in parallel.
+
+## 9. B2 results — the Typst spike, measured
+
+Measured **2026-12-06** on Windows 11 (10.0.26300.9974), `rustc 1.100.0
+(0ef1bc386 2026-11-09)` / `cargo 1.100.0`, MSVC host, on this repository at the
+B2 commits. Exact dependency versions: `typst` 0.15.1, `typst-pdf` 0.15.1,
+`typst-layout` 0.15.1 (named explicitly because `typst::compile` is generic
+over its output type), `typst-assets` 0.15.1 with feature `fonts`, and `mitex`
+0.2.4 for LaTeX → Typst math. No font file is vendored: the fonts arrive from
+`typst-assets`. The TeX reference is TeX Live 2026 (`pdfTeX 3.141592653-2.6-1.40.29`).
+
+Reproduce with `cargo build --release --features cli,typst` and
+`cargo test --features typst --lib typst` (the CI step); the measurement tests
+print their tables under `--nocapture` and write artifacts only into the
+directory `IKAT_SPIKE_OUT` names.
+
+### 9.1 Windows build
+
+| | clean `cargo build --release` | result |
+|---|---|---|
+| `--features cli` | **36 s** | success, `target/release/ikat.exe` |
+| `--features cli,typst` | **174 s** | success, same artifact |
+
+Clean means `cargo clean` before each, so both numbers include the whole
+dependency graph. The feature costs **+138 s (+3.8×)** and needs **no
+toolchain work of any kind**: no C/C++ build, no vcpkg, no pkg-config, no
+system font — which is exactly what the embedded `tectonic` feature cannot
+say (§2). Nothing was hacked around; the MSVC build of the feature works.
+
+### 9.2 Size
+
+| artifact | without `typst` | with `typst` | delta |
+|---|---|---|---|
+| `target/release/ikat.exe` | 5,199,360 B (4.96 MiB) | 5,389,312 B (5.14 MiB) | +190 KB (+3.7 %) |
+| wheel (`maturin build --release`) | 2,736,191 B (2.61 MiB) | 2,897,538 B (2.76 MiB) | +161 KB (+5.9 %) |
+| a host binary that calls `markdown_to_pdf` | 3,614,720 B (3.45 MiB) | 51,209,216 B (48.84 MiB) | **+45.4 MiB (13.2×)** |
+
+The first two rows are smaller than the feature is, and the reason matters:
+**the shipped binary and wheel contain no Typst code at all.** Nothing
+reachable from `cli::run` or from the PyO3 surface calls `markdown_to_pdf`, so
+the linker dead-strips the whole backend — `grep -a` finds zero occurrences of
+`Libertinus`, `NewCMMath`, `krilla` or `typst` in either artifact. The +3.7 %
+and +5.9 % are codegen layout, not the feature.
+
+The honest number is the third row, measured with a six-line host binary in the
+same `--release` profile that calls `markdown_to_pdf(..., engine: "typst")`:
+**+45.4 MiB, or 13× the size of the tiny host that links it**, and 33 s → 181 s
+of its build. That binary produced a 10,049-byte PDF in memory, with no TeX, no
+filesystem and no subprocess — the B2 thesis working. So the size question is
+not "does the wheel grow" (it does not) but "what does a host pay to compile
+PDF in-process", and the answer is 45 MiB.
+
+### 9.3 Speed
+
+`tests/fixtures/backend/simple/` through `markdown_to_pdf`, `--release`,
+median of five, after one warm-up compile (the bundled fonts are parsed once
+per process — a one-off cost, not part of the per-document number):
+
+| backend | median of 5 | three runs |
+|---|---|---|
+| `typst` (in-process, in-memory) | **2.5 ms** | 2.33 / 2.50 / 3.12 ms |
+| `pdflatex` (temp dir, bibtex, subprocess) | **1.45 s** | 1.42 / 1.46 / 1.47 s |
+
+Roughly **580× faster**, and the gap is structural: pdflatex is a process per
+build plus bibtex, the Typst compile is a function call. In a debug build the
+same comparison is 36–43 ms against 2.4–2.8 s, i.e. the same order of
+magnitude of difference.
+
+### 9.4 Quality — the same manuscript, both backends
+
+`tests/fixtures/backend/simple/simple.md` built by both engines and rendered
+page by page with `ikat render` (cargo feature `render`, pdfium 8125). The PNGs
+are **not** in the repository; they were written outside it and their paths are
+listed in the B2 dispatch report. Typst sets the note in **2 pages**, LaTeX in
+**3**.
+
+| | Typst | LaTeX (`article`, pdflatex + bibtex) |
+|---|---|---|
+| Title / author | centred 17 pt bold title, author line | centred title, author, and a date line |
+| Abstract | unnumbered `Abstract` heading, body in the flow | `abstract` environment, narrower measure |
+| Headings | `1 Introduction`, `2 Protocol`, `2.1 Input models`, `3 Results` | identical numbering |
+| Math (display) | `\sum` with limits above/below, `\frac`, the `\int` with limits — all correct | identical, correct |
+| Math (inline) | `x^2`, `$s$` in a table cell — correct | identical |
+| Citations | `[1]`, `[2]`, numbered, author-year resolved from the same `.bib` | `[1]`, `[2]` |
+| Bibliography | `Bibliography`, 2 entries, IEEE-style, comma before the title quote | `References`, 2 entries, bibtex `plain`, period before the title |
+| Table | booktabs rules, header, caption **above**, numeric columns right-aligned per the delimiter row; set in place in the appendix | same rules/alignment; floats to the top of page 2 |
+| Footnote | `¹` marker, note at the bottom of page 1, correct text | same |
+| Fonts | Libertinus Serif 10 pt + New CM Math, 6.5 in measure | Computer Modern 10 pt, visibly narrower measure |
+| Lists | the five numbered steps run into one paragraph | the same |
+
+Two rows deserve a note. The list collapse is **inherited**, not new: `md::blocks()`
+lowers lists to paragraph text (the 0.13.3 compat rule), so both backends print
+them run-in; a list node in the IR would fix both. And the page-count difference
+is geometry, not density: the Typst template's 6.5 in measure against ikat's
+derived LaTeX measure.
+
+### 9.5 Coverage — what the subset actually admits
+
+`lower` + `ir_to_typst` + `typst_to_pdf` over the 11 port fixtures, the review
+fixture and the showcase paper (`cargo test --features typst --lib
+typst_backend::tests::coverage_over -- --nocapture`):
+
+| manuscript | outcome |
+|---|---|
+| `tests/fixtures/port/cli_help.txt` | ok (45,596 B PDF) |
+| `tests/fixtures/port/document_spec.txt` | ok (15,601 B) |
+| `tests/fixtures/port/document_with_file.txt` | file not found (searched at `refs-paper.bib`) |
+| `tests/fixtures/port/layout_showcase.txt` | mermaid diagrams are not supported — line 205 |
+| `tests/fixtures/port/pipeline_attrs.txt` | ok (27,782 B) |
+| `tests/fixtures/port/pipeline_extract_fences.txt` | ok (21,274 B) |
+| `tests/fixtures/port/pipeline_figure_env.txt` | ok (26,161 B) |
+| `tests/fixtures/port/pipeline_span_pos.txt` | ok (26,173 B) |
+| `tests/fixtures/port/registry_llm_tool_definitions.txt` | `$$` outside a whole-paragraph span |
+| `tests/fixtures/port/standalone.txt` | ok (23,633 B) |
+| `tests/fixtures/port/texenv_needs.txt` | ok (11,315 B) |
+| `tests/fixtures/layout/review/review.md` | mermaid diagrams are not supported — line 11 |
+| `examples/ikat-paper/ikat-paper.md` | mermaid diagrams are not supported — line 58 |
+
+The port "fixtures" are oracle dumps rather than manuscripts, so their
+pass/fail split says little beyond "the backend does not crash on arbitrary
+text". The two real manuscripts — the review benchmark and the showcase paper —
+both stop at their **first mermaid fence**, at the right line, with a message
+that says what to do. That is the designed behaviour (§5, B2: "never a silent
+drop"), and it also means the Tier-1 claim is exact: the Typst backend covers
+documents with no diagrams and no plots, and says so immediately otherwise.
+
+### 9.6 Applying the go / no-go criteria
+
+| criterion (§5) | measured |
+|---|---|
+| The Windows build is clean | **Yes.** 174 s, MSVC, no native toolchain, no hack. |
+| Math and citations are correct on the fixture | **Yes.** Two display equations and one inline formula match the LaTeX setting; both citations resolve from the same `.bib`; the footnote, the table and the appendix heading are all present and correct. |
+| Binary / wheel growth is acceptable | **Depends what is asked.** The shipped `ikat.exe` and wheel grow by 3.7 % and 5.9 % because the backend is not linked into them at all; a host that actually calls `markdown_to_pdf` grows by **+45.4 MiB (13.2×)**. |
+| Coverage | Documents without diagrams and plots build; every diagram is a named error. No template classes, no auto-layout, no `span`/`pos`. |
+
+**Recommendation (the decision is the coordinator's).** The spike answers its
+own question better than the plan expected on two counts and worse on one. It
+is fast — 2.5 ms against 1.45 s, three orders of magnitude, and the PDF needs no
+TeX install, no process, no filesystem and no network, which is the original
+goal of the note in §1. On quality the fixture is at parity where parity is
+testable (math, citations, bibliography, table, footnote, headings), and the
+remaining gaps are designed ones (no diagrams, no plots, no template classes, no
+auto-layout) that fail loudly at the manuscript line rather than rendering
+almost. The cost is the 45 MiB a host links, and that is the whole question:
+**no-go as a general-purpose backend for ikat's own artifacts** — nothing in the
+shipped CLI or wheel would grow, so there is no benefit there to buy, and the
+tier it covers is exactly the tier ikat's papers are *not* in (both real
+manuscripts stop at a mermaid fence on their first page or two) — but **go, if
+the coordinator wants it, as a separate, documented "simple documents, in-process
+PDF" tier** for host applications that accept ~45 MiB of binary to skip a TeX
+install: the evidence says it works, works fast, and fails honestly. What it
+must not become is a hidden second frontend for the existing document path: the
+feature stays off by default, the default dependency graph stays Typst-free, and
+every existing golden stays byte-identical.
+
+If the answer is no-go, delete `src/typst_backend.rs`, the four dependencies,
+the feature and the CI step; B0 and B1 keep their value and nothing else in this
+plan depends on B2.
+

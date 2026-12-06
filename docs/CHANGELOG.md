@@ -43,7 +43,7 @@ are the roadmap's — history lives here now, planning in
 ### Host API (B0 of `PLAN-BACKEND.md`)
 - `markdown_to_pdf` (`src/export.rs`, re-exported at the crate root) turns
   manuscript text, `ikat.toml` text and a `BuildSpec` into `ExportOutput { pdf,
-  tex, notes }` without a file on disk outside a temp work dir ikat makes and
+  source, notes }` without a file on disk outside a temp work dir ikat makes and
   removes: `.bib` text becomes `refs.bib` (or the spec's `bib_name`) with its
   keys as the citation filter, `(relative path, bytes)` assets are written so
   local figures resolve, and the compile is the CLI's own
@@ -52,7 +52,30 @@ are the roadmap's — history lives here now, planning in
   before anything is written, and a failed compile
   keeps the work dir, naming it and the tail of the engine log in
   `ExportError::Compile`. No Python binding yet; existing outputs are
-  unchanged.
+  unchanged. (B2 renamed the `.tex` field `tex` → `source`, because the
+  document it holds is no longer always LaTeX.)
+
+### Typst spike (B2 of `PLAN-BACKEND.md`)
+- Opt-in `typst` cargo feature (off by default; the default dependency graph
+  still pulls no Typst crate) adding a second, in-process PDF backend:
+  `typst` 0.15.1 + `typst-pdf` + `typst-assets` fonts + `mitex` 0.2.4 for
+  LaTeX→Typst math. `src/typst_backend.rs`: `ir_to_typst` walks the same
+  `ir::Node` list the LaTeX emitter walks into one single-column Typst
+  template (title, abstract, `1`/`1.1` headings, lettered appendix, tables
+  with a caption and delimiter-row alignment, raw code blocks, display math,
+  `@key` citations with `#bibliography`, `[^label]` → `#footnote`);
+  `typst_to_pdf` compiles it in memory against the bundled fonts and the
+  caller's files, with no package downloads. Everything outside the subset is
+  a named error at its manuscript line — mermaid fences, registered plots,
+  `{span}`/`{pos}`/`{width}` table placement, a LaTeX skeleton or preamble,
+  and unconverted math — never a silent drop.
+- `export::markdown_to_pdf` accepts engine `"typst"` when the feature is
+  built: the same manifest, assets and `.bib`, no temp work dir. Without the
+  feature the name stays an unknown engine.
+- New fixture `tests/fixtures/backend/simple/` (a note on measuring sorting
+  run times: no diagrams, no plots) built by both backends, plus the
+  measurements and the go/no-go evidence in `docs/PLAN-BACKEND.md` §B2
+  results. Nothing in the default build, and no existing output, changes.
 
 ## v0.22.0 — layout: the page you have
 

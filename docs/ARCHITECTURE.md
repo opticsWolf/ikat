@@ -455,6 +455,11 @@ argument structs.
   documented exception is the reference's own placeholder collision
   (`$a$1$b$` leaves NUL bytes in its output), which a span list cannot
   and must not reproduce.
+- `typst_backend.rs` (stage B2, `#[cfg(feature = "typst")]`): the second
+  backend over the same IR — `ir_to_typst` plus `typst_to_pdf`, one
+  single-column template, named errors for everything outside the subset.
+  §3.9 above is the contract; `docs/PLAN-BACKEND.md` §B2 results is the
+  evidence.
 - `doc.rs`: `convert()`, the document assembler. Lowers the
   manuscript to `ir` nodes, walks them (`emit_latex`), dispatches
   fences/tables/citations/paragraphs, threads
@@ -631,7 +636,7 @@ next to `ikat(.exe)`.
 The host entry point of `docs/PLAN-BACKEND.md`: `markdown_to_pdf(ExportInput)`
 takes the manuscript and `ikat.toml` as text, a `BuildSpec`, optional `.bib`
 text and a list of `(relative path, bytes)` assets, and returns
-`ExportOutput { pdf, tex, notes }`. It is the CLI's build flow
+`ExportOutput { pdf, source, notes }`. It is the CLI's build flow
 (`cmd_build`) with the file paths replaced by a work dir it makes itself:
 the assets are written there, `bib` becomes `refs.bib` (or the spec's
 `bib_name`) with its keys as the citation filter, an empty `spec.figure_dir`
@@ -643,6 +648,49 @@ Asset paths are refused if they are absolute or contain `..`, because a host
 must not be able to write outside the directory ikat made, and a failed
 compile keeps the work dir and carries its path plus the tail of the engine
 log in `ExportError::Compile`; a successful build removes it.
+
+`source` is the whole document the engine was given — the `.tex` for a TeX
+driver, the Typst source when the `typst` feature built it — so a host can
+save the source of the PDF it just rendered. With the feature on, engine
+`typst` takes a second path (§3.9) that shares the asset-name and `.bib`
+rules but writes no work dir at all, because the Typst compiler reads from an
+in-memory world; without the feature the name is an unknown engine, refused
+before anything is written.
+
+### 3.9 `typst_backend.rs` — the second backend (B2)
+
+Behind the `typst` feature (never on by default; nothing in the default
+dependency graph pulls Typst, `typst-pdf`, `typst-assets` or `mitex`). Two
+halves:
+
+- `ir_to_typst(&[ir::Node], &BuildSpec) -> Result<String, Error>` walks the
+  *same* IR the LaTeX emitter walks, one arm per `Block`, and writes one
+  single-column template: title block, unnumbered `Abstract` heading,
+  `1`/`1.1` numbered headings, a lettered appendix, justified paragraphs in
+  Libertinus Serif with New Computer Modern Math. Inline content goes through
+  `ir::inline::parse` and a Typst renderer for `Span` — `Text` escapes the
+  markup characters, `Code` becomes `#raw(…)`, `Math` goes through MiTeX,
+  `Strong`/`Emph` wrap, `Cite` renders `@key` with the author prefix kept as
+  text, and `[^label]` in a `Text` run becomes `#footnote[…]` from
+  `notes::read_fn`. Tables become `#table(…)` (header row repeating via
+  `table.header`, alignment from the delimiter row, `spec.table_captions` as
+  the caption and `{captionpos}` honoured), code fences become `#raw(…)`
+  blocks, display math is converted and set as block math, and
+  `#bibliography("<bib_name>.bib")` closes the document when a key was cited.
+  Everything the subset cannot set is a **named error at the manuscript
+  line**, never a silent drop: a mermaid fence, any registered plot, a
+  `{span}`/`{pos}`/`{width}` table directive (placement the template cannot
+  honour), a LaTeX skeleton or preamble override, and any math MiTeX cannot
+  convert.
+- `typst_to_pdf(&str, &[(String, Vec<u8>)]) -> Result<Vec<u8>, String>`
+  compiles in memory against a minimal `World`: the fonts `typst-assets`
+  bundles (parsed once per process), the caller's files as the whole file
+  system, and no package resolver at all — an `@preview` import is an error
+  by construction, so the same source compiles to the same bytes on any day.
+  Diagnostics come back as the compiler's own text with the `main.typ` line.
+
+This is a spike, not a shipped backend: the go/no-go evidence and the
+measurements live in `docs/PLAN-BACKEND.md` §B2 results.
 
 ## 4. The Python layer (`python/ikat/`) — a binding
 
