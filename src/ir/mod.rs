@@ -21,10 +21,17 @@
 //! own node) and never drops (a non-mermaid fence is `Code`, not
 //! nothing) a block.
 //!
-//! What stays out in this stage: inline spans. A paragraph's lines are
-//! raw Markdown text, rewritten at emit time by `esc::inline()`. Inline
-//! content becomes data in B1b, and only then does `Paragraph` carry
-//! spans instead of `Vec<String>`.
+//! What is *not* in this stage either: inline spans. A paragraph still
+//! carries raw Markdown lines, and inline content becomes data one level
+//! down — `inline::parse()` turns a text run into `Span`s and `latex`
+//! renders them (stage B1b). `Paragraph` itself keeps `Vec<String>`
+//! because a paragraph's lines are joined and parsed as one run at emit
+//! time, which is where the reference pipeline did it too.
+
+pub mod inline;
+pub mod latex;
+#[cfg(test)]
+mod parity;
 
 use std::collections::{HashMap, HashSet};
 

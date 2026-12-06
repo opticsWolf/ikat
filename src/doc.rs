@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use crate::config::{CaptionPos, Config, FloatNeeds, Pos, Span};
 use crate::error::Error;
-use crate::esc::inline;
+use crate::ir::latex::inline;
 use crate::ir::Block;
 use crate::mathwidth::display_math_width_cm;
 use crate::mermaid::flowchart_to_tikz_impl;
@@ -798,7 +798,7 @@ fn render_footnotes(
                 if !label.is_empty() && !label.contains([' ', '\n', '[', ']', '\\']) {
                     match crate::notes::read_fn(&label) {
                         Some(def) => {
-                            let rendered = crate::esc::inline(&def, keys, line)?;
+                            let rendered = inline(&def, keys, line)?;
                             crate::notes::record_footnote();
                             out.push_str(&format!("\\footnote{{{rendered}}}"));
                         }

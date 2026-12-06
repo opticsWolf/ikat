@@ -101,7 +101,10 @@ paper builder): markdown + toml + `BuildSpec` → `ir::lower()`
 emitter, which returns a 5-tuple — woven body, document title (the H1),
 diagram count, table count, and `FloatNeeds` (which of
 `float`/`placeins`/`dblfloatfix`/`graphicx` the body provably
-requires). Python then wraps the body: generated preamble, or a
+requires). Inline text is its own stage: each run goes
+`ir::inline::parse()` → `ir::latex::spans_to_latex()` (B1b), so the
+citation/emphasis/math decisions exist as data before any LaTeX does.
+Python then wraps the body: generated preamble, or a
 level-1 `preamble_file`, or a level-3 `skeleton`; validates that
 the wrapper carries every needed package; appends the bibliography
 lines; and hands the complete `.tex` to `compile_pdf`.
@@ -374,7 +377,7 @@ dump. Filesystem rule holds: Rust parses strings, Python
 The emitters are untouched; the loader converts into their
 argument structs.
 
-### 3.3 `table.rs`, `esc.rs`, `ir.rs`, `doc.rs` — the paper path
+### 3.3 `table.rs`, `esc.rs`, `ir/`, `doc.rs` — the paper path
 
 - `table.rs`: pipe tables → `tabularx` with per-table column
   specs (the appendix `Xcl` style), caption registry, TABLE
@@ -403,11 +406,15 @@ argument structs.
   the equal split when the floors cannot all be paid. The landscape
   decision is taken once and both the build note and the advisor's
   reason describe the emitted page.
-- `esc.rs`: the Unicode→LaTeX map, `$…$` math protection (math
-  passes through untouched), code/emphasis spans, IEEE section-
-  number stripping. Custom and kept even if the block parser ever
-  moves to pulldown-cmark — escaping is orthogonal to splitting.
-- `ir.rs` (stage B1a of `docs/PLAN-BACKEND.md`): the block-level
+- `esc.rs`: the Unicode→LaTeX map, and the two compat rewrites both
+  inline paths step through (`![alt](target)` → alt text, `<sub>`/`<sup>`
+  → chemistry math). Since B1b the inline *stage* is not here: `ir::inline`
+  parses and `ir::latex` renders, and the string pipeline that used to own
+  it (`inline()`, with its `\x00N\x00` placeholders) stays behind
+  `#[cfg(test)]` as the oracle `ir::parity` diffs against. Escaping is
+  orthogonal to splitting either way, so the table moved nowhere; the
+  IEEE section-number strip lives with the heading emitter in `doc.rs`.
+- `ir/mod.rs` (stage B1a of `docs/PLAN-BACKEND.md`): the block-level
   document IR, one `Block` per decision a backend has to take —
   title, heading level 2/3, appendix, abstract, diagram fence,
   plain code fence, `%% table` directive, table, paragraph, display
@@ -417,8 +424,37 @@ argument structs.
   and inline rendering stay in the emitter, so every error and
   note fires in manuscript order with its old message. The one
   rewrite it owns is the local-figure split, moved here together
-  with its once-per-target host verdict. Inline spans are B1b;
-  paragraphs still carry their raw lines.
+  with its once-per-target host verdict. Paragraphs still carry
+  their raw lines: a paragraph is joined and parsed as one inline run
+  at emit time, which is where the reference pipeline did it too.
+- `ir/inline.rs` (stage B1b): the inline stage as data. `parse()`
+  runs the gates and the scans that can fail — the unicode gate, the
+  image and HTML-tag rewrites, the citation groups with the dangling-key
+  check, code spans, the `$…$` fold — and returns `Span`s (`Text`,
+  `Code`, `Math`, `Strong`, `Emph`, `Cite`). Nothing LaTeX happens here.
+  Two things are kept verbatim from the string pipeline because the
+  byte-identical gate pins them: the *order* of the passes (so a code
+  span cannot see inside a stashed citation while a bold span can), and
+  the lazy `**`/`*` pairing done on the escaped text. A `Span` boundary
+  may only sit where the reference's `\x00N\x00` placeholder sat: a
+  `[…]` group that is not a citation stays text because `]` is part of
+  the subscript grammar, a `<sub>` tag becomes `Math` because the
+  reference rewrites it to `$_{…}$` before the citation pass, and the
+  footnote reference stays a LaTeX post-pass because it is matched on
+  escaped output.
+- `ir/latex.rs`: the LaTeX renderer for those spans, and the one entry
+  the emitters call (`inline()` = parse + render). The escaping mode
+  travels with the enclosing span — prose through `esc_text`, code
+  through `esc_code`, math verbatim — because the reference escaped at
+  two different moments.
+- `ir/parity.rs`: the differential test. For the tricky list, a
+  deterministic fuzz over the pipeline's alphabet, and every paragraph,
+  heading, title and caption in ikat's own manuscripts and fixtures,
+  `spans_to_latex(parse(t))` must equal `esc::inline(t)` byte for byte —
+  and fail with the same message, line and caret column. The one
+  documented exception is the reference's own placeholder collision
+  (`$a$1$b$` leaves NUL bytes in its output), which a span list cannot
+  and must not reproduce.
 - `doc.rs`: `convert()`, the document assembler. Lowers the
   manuscript to `ir` nodes, walks them (`emit_latex`), dispatches
   fences/tables/citations/paragraphs, threads

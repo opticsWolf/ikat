@@ -1,17 +1,29 @@
-//! Inline text: citations, code spans, math protection, escaping,
-//! emphasis. Byte-parity with the paper build's inline stage is the
-//! contract — the golden test diffs full documents.
+//! Inline text: escaping tables, the compat pre-passes, and the
+//! reference implementation of the inline stage.
+//!
+//! Since B1b the pipeline lives in `ir::inline` (parse to spans) plus
+//! `ir::latex` (render them). What stays here is what both paths must
+//! agree on — the escape tables, the shared `[…]`/`` `…` `` patterns, and
+//! the image/`<sub>`/`<sup>` pre-passes — and, behind `#[cfg(test)]`,
+//! `inline()` itself: the oracle `ir::parity` diffs the IR against.
+//!
+//! Byte-parity with the paper build's inline stage is the contract — the
+//! golden test diffs full documents.
 
 use regex::Regex;
+#[cfg(test)]
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-fn cite_re() -> &'static Regex {
+/// `[…]` group pattern, shared by the oracle and `ir::inline` so the two
+/// cannot disagree on what a citation group is.
+pub(crate) fn cite_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"\[([^\[\]]+)\]").unwrap())
 }
 
-fn cite_inner_re() -> &'static Regex {
+/// `Author: `key`` inside a citation group.
+pub(crate) fn cite_inner_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"^(?:(.*?):\s*)?`([^`]+)`$").unwrap())
 }
@@ -31,16 +43,19 @@ fn sup_html_re() -> &'static Regex {
     R.get_or_init(|| Regex::new("<sup>([^<>]*)</sup>").unwrap())
 }
 
-fn code_re() -> &'static Regex {
+/// `` `code` ``, shared with `ir::inline`.
+pub(crate) fn code_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"`([^`]+)`").unwrap())
 }
 
+#[cfg(test)]
 fn bold_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"\*\*(.+?)\*\*").unwrap())
 }
 
+#[cfg(test)]
 fn italic_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"\*(.+?)\*").unwrap())
@@ -139,6 +154,7 @@ pub fn esc_code(s: &str) -> String {
 }
 
 /// Split into (is_math, segment) on `$...$` spans.
+#[cfg(test)]
 fn protect_math(text: &str) -> Vec<(bool, String)> {
     let mut parts = Vec::new();
     let mut buf = String::new();
@@ -155,6 +171,7 @@ fn protect_math(text: &str) -> Vec<(bool, String)> {
     parts
 }
 
+#[cfg(test)]
 fn stash(ph: &mut Vec<String>, s: String) -> String {
     ph.push(s);
     format!("\x00{}\x00", ph.len() - 1)
@@ -162,6 +179,7 @@ fn stash(ph: &mut Vec<String>, s: String) -> String {
 
 /// The error carries the offending key separately so `inline`
 /// can place the caret on it.
+#[cfg(test)]
 fn cite_group(inner: &str, keys: Option<&HashSet<String>>, ph: &mut Vec<String>) -> Result<String, (String, String)> {
     if !inner.contains('`') {
         return Ok(format!("[{inner}]"));
@@ -190,6 +208,7 @@ fn cite_group(inner: &str, keys: Option<&HashSet<String>>, ph: &mut Vec<String>)
     Ok(stash(ph, joined))
 }
 
+#[cfg(test)]
 fn inline_inner(text: &str, keys: Option<&HashSet<String>>, ph: &mut Vec<String>) -> Result<String, (String, String)> {
     // Bracket groups (citations).
     let re = cite_re();
@@ -254,38 +273,19 @@ fn inline_inner(text: &str, keys: Option<&HashSet<String>>, ph: &mut Vec<String>
 /// nested stashes expand inside-out). `line` is the 1-based source
 /// line for errors (the caller knows it; the echo is the text
 /// itself, which always contains the offending key).
+///
+/// The reference implementation, kept for `ir::parity` only: `ir::latex`
+/// is what ships. Do not fix bugs here without fixing them there — the
+/// differential test exists to prove the two agree, not to make the
+/// oracle nicer than the pipeline.
+#[cfg(test)]
 pub fn inline(text: &str, keys: Option<&HashSet<String>>, line: usize) -> Result<String, crate::error::Error> {
     // Unicode gate (probe #2): fail here with file:line:, never
     // inside the TeX log. Mapped characters pass; everything else
     // non-ASCII errors (math segments included — raw unicode is
     // fatal in pdflatex math too).
     crate::unicode::check(text, line)?;
-    let mut text = text.to_string();
-    // Compat (0.13.3): figures render as their alt-text (remote
-    // graphics are not embedded) or drop when alt-less (equation
-    // images) — literal `![](...)` in the PDF was silent
-    // corruption. Runs before citations (which would match `[..]`).
-    text = image_re()
-        .replace_all(&text, |cap: &regex::Captures| {
-            let alt = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-            crate::notes::record_image(alt.is_empty());
-            alt.to_string()
-        })
-        .into_owned();
-    // Compat (0.13.3): `<sub>`/`<sup>` become chemistry math
-    // (`H$_{2}$O` renders); other inline HTML stays verbatim.
-    text = sub_html_re()
-        .replace_all(&text, |cap: &regex::Captures| {
-            crate::notes::record_tag(true);
-            format!("$_{{{}}}$", &cap[1])
-        })
-        .into_owned();
-    text = sup_html_re()
-        .replace_all(&text, |cap: &regex::Captures| {
-            crate::notes::record_tag(false);
-            format!("$^{{{}}}$", &cap[1])
-        })
-        .into_owned();
+    let text = inline_prepass(text);
     let mut ph = Vec::new();
     let mut text = inline_inner(&text, keys, &mut ph)
         .map_err(|(m, key)| {
@@ -302,6 +302,38 @@ pub fn inline(text: &str, keys: Option<&HashSet<String>>, line: usize) -> Result
         text = text.replace(&format!("\x00{i}\x00"), &ph[i].clone());
     }
     Ok(text)
+}
+
+/// The compat rewrites both inline paths step through before anything is
+/// scanned: `![alt](target)` renders as its alt text (remote graphics are
+/// not embedded) and drops when alt-less (equation images) — literal
+/// `![](...)` in the PDF was silent corruption; `<sub>`/`<sup>` become
+/// chemistry math (`H$_{2}$O` renders), other inline HTML stays verbatim.
+///
+/// Order is the contract: images first (before citations, which would
+/// match `[..]`), then sub, then sup. `ir::inline` calls this so the two
+/// implementations cannot disagree on them, and their output is the echo
+/// every later error carries.
+pub(crate) fn inline_prepass(text: &str) -> String {
+    let text = image_re()
+        .replace_all(text, |cap: &regex::Captures| {
+            let alt = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+            crate::notes::record_image(alt.is_empty());
+            alt.to_string()
+        })
+        .into_owned();
+    let text = sub_html_re()
+        .replace_all(&text, |cap: &regex::Captures| {
+            crate::notes::record_tag(true);
+            format!("$_{{{}}}$", &cap[1])
+        })
+        .into_owned();
+    sup_html_re()
+        .replace_all(&text, |cap: &regex::Captures| {
+            crate::notes::record_tag(false);
+            format!("$^{{{}}}$", &cap[1])
+        })
+        .into_owned()
 }
 
 #[cfg(test)]

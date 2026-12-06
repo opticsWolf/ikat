@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use crate::config::{FloatNeeds, Pos, Span};
-use crate::esc::inline;
+use crate::ir::latex::inline;
 
 fn sep_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();

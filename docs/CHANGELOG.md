@@ -10,14 +10,35 @@ are the roadmap's — history lives here now, planning in
 ## Unreleased
 
 ### Document IR (B1 of `PLAN-BACKEND.md`)
-- The block-level document IR (stage B1a of `docs/PLAN-BACKEND.md`): `src/ir.rs`
+- The block-level document IR (stage B1a of `docs/PLAN-BACKEND.md`): `src/ir/`
   lowers `md::blocks()` to one `Block` per decision a backend takes — title,
   heading level 2/3, appendix, abstract, diagram fence, plain code fence,
   `%% table` directive, table, paragraph, display math, host-verified figure —
   and `doc::convert()` is now that lowering plus `emit_latex()`, a walk over the
-  nodes. Inline spans are still raw text (B1b). Output is byte-identical: the
-  showcase golden, the port fixtures, the review fixture and `examples/regen`
-  do not move.
+  nodes. Output is byte-identical: the showcase golden, the port fixtures, the
+  review fixture and `examples/regen` do not move.
+- Inline content is data (stage B1b of `docs/PLAN-BACKEND.md`): `src/ir/inline.rs`
+  parses a text run to `Span`s — plain text, code, math, strong, emphasis and
+  citation groups (with their author prefixes) — and runs the gates that can
+  fail there, with the messages, lines, caret columns and notes the string pass
+  had; `src/ir/latex.rs` renders them, keeping the escaping mode with the
+  enclosing span (`esc_text` for prose, `esc_code` for code, verbatim for
+  math). Every emitter call site (`doc.rs`: paragraph flush, headings, title,
+  captions, local-figure alt, footnote bodies; `table.rs`: cells) goes through
+  parse + render, and `esc::inline` stays behind `#[cfg(test)]` as the oracle
+  of a new differential test (`ir/parity.rs`) — the tricky cases, a
+  deterministic fuzz and every paragraph, heading, title and caption in ikat's
+  own manuscripts and fixtures must render byte for byte the same, and fail the
+  same way. Footnote references and the `\dag{}` → `Note:` rule stay LaTeX
+  post-passes in `doc.rs`: the reference matches both on rendered output.
+  Output is byte-identical: the showcase golden, the 11 port fixtures, the
+  review fixture and `examples/regen` do not move.
+- Two adjacent `$…$` spans with a literal digit between them (`$a$1$b$`) no
+  longer corrupt the paragraph: the inline stage used to restore its stashed
+  LaTeX through `\x00N\x00` placeholders, and a text digit sitting between two
+  of them formed a false marker, so the wrong fragment was substituted and NUL
+  bytes reached the output. Spans have no placeholders to collide; the
+  differential test keeps the old scheme's blind spot on record.
 
 ### Host API (B0 of `PLAN-BACKEND.md`)
 - `markdown_to_pdf` (`src/export.rs`, re-exported at the crate root) turns
