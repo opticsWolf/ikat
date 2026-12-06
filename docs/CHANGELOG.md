@@ -27,7 +27,8 @@ are the roadmap's — history lives here now, planning in
   keys as the citation filter, `(relative path, bytes)` assets are written so
   local figures resolve, and the compile is the CLI's own
   `compile::compile_pdf` for `pdflatex` | `tectonic` | `texres`. An asset path
-  that is absolute or contains `..` is refused by name, and a failed compile
+  that is absolute or contains `..`, or an unknown engine name, is refused
+  before anything is written, and a failed compile
   keeps the work dir, naming it and the tail of the engine log in
   `ExportError::Compile`. No Python binding yet; existing outputs are
   unchanged.

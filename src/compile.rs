@@ -362,6 +362,10 @@ fn require_pdf(path: PathBuf, main_tex: &str) -> Result<PathBuf, CompileError> {
     }
 }
 
+/// The engine names [`compile_pdf`] accepts, for callers that check a
+/// name before they have anything to compile (`export.rs`).
+pub const ENGINES: [&str; 3] = ["pdflatex", "tectonic", "texres"];
+
 /// Compile `main_tex` inside `workdir`; return the PDF path.
 ///
 /// `engine` is `pdflatex` (default), `tectonic` or `texres`. With

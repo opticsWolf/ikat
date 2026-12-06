@@ -79,6 +79,10 @@ pub enum ExportError {
     /// TOML value, a diagram it cannot route. The text already carries
     /// the manuscript line when there is one.
     Weave(String),
+    /// The engine name is not one `compile::compile_pdf` knows. Checked
+    /// before anything is written, so a typo costs no weave and leaves no
+    /// work dir behind.
+    Engine(String),
     /// An asset path could not be accepted: empty, absolute, or holding a
     /// `..` component. Nothing outside the work dir is ever touched, and a
     /// refused name writes nothing at all.
@@ -90,7 +94,7 @@ pub enum ExportError {
     /// the host can read the full log; nothing is removed for it.
     Compile {
         /// The driver's message: the engine's transcript tail, or why it
-        /// never ran (no binary on `PATH`, unknown engine name).
+        /// never ran (no binary on `PATH`).
         message: String,
         /// The kept work dir.
         workdir: PathBuf,
@@ -104,6 +108,12 @@ impl fmt::Display for ExportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Weave(message) => write!(f, "weave failed: {message}"),
+            Self::Engine(name) => write!(
+                f,
+                "unknown engine {} ({})",
+                crate::error::py_repr(name),
+                crate::compile::ENGINES.join("|")
+            ),
             Self::Asset(message) => write!(f, "asset refused: {message}"),
             Self::Io(message) => write!(f, "io failed: {message}"),
             Self::Compile {
@@ -192,7 +202,10 @@ fn prepare_in(
     root: &Path,
 ) -> Result<(PathBuf, BuildResult), ExportError> {
     // Every host-supplied name is checked before the directory exists, so
-    // a refused path writes nothing at all.
+    // a refused engine or path writes nothing at all.
+    if !crate::compile::ENGINES.contains(&input.engine) {
+        return Err(ExportError::Engine(input.engine.to_string()));
+    }
     for (name, _) in &input.assets {
         checked_name(name)?;
     }
@@ -555,9 +568,32 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_engine_keeps_the_work_dir_and_names_it() {
+    fn an_unknown_engine_is_refused_before_anything_is_written() {
+        let dir = root("engine");
         let mut with_engine = input("# T\n\nBody.\n", None);
         with_engine.engine = "xelatex";
+        with_engine.assets = vec![("probe.txt".to_string(), b"y".to_vec())];
+        let error = prepare_in(&with_engine, &dir).unwrap_err();
+        assert!(matches!(&error, ExportError::Engine(name) if name == "xelatex"), "got {error:?}");
+        assert_eq!(
+            error.to_string(),
+            "unknown engine 'xelatex' (pdflatex|tectonic|texres)"
+        );
+        assert!(leftovers(&dir).is_empty(), "a refused engine reached disk");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The compile-failure rule, on a real failure: a missing engine
+    /// binary keeps the work dir and names it, so a host can read it or
+    /// delete it. `texres` is rarely installed; skip where it is.
+    #[test]
+    fn a_failed_compile_keeps_the_work_dir_and_names_it() {
+        if std::env::var_os("TEXRES_EXE").is_some() || crate::compile::which("texres").is_some() {
+            eprintln!("skipping: texres is installed, its compile would succeed");
+            return;
+        }
+        let mut with_engine = input("# T\n\nBody.\n", None);
+        with_engine.engine = "texres";
         let error = markdown_to_pdf(with_engine).unwrap_err();
         let (message, workdir, log_tail) = match &error {
             ExportError::Compile {
@@ -565,11 +601,9 @@ mod tests {
                 workdir,
                 log_tail,
             } => (message.clone(), workdir.clone(), log_tail.clone()),
-            other => panic!("an unknown engine is a compile error, got {other:?}"),
+            other => panic!("a missing engine binary is a compile error, got {other:?}"),
         };
-        assert!(message.contains("unknown engine"), "got: {message}");
-        // The rule: a compile failure keeps the work dir, and the error
-        // names it so a host can read it or delete it.
+        assert!(message.contains("texres engine needs"), "got: {message}");
         assert!(workdir.is_dir(), "{} was removed", workdir.display());
         assert!(workdir.join(MAIN_TEX).is_file());
         assert!(log_tail.is_empty(), "no engine ran, got: {log_tail}");
