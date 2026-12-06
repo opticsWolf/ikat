@@ -9,6 +9,7 @@ are the roadmap's — history lives here now, planning in
 
 ## Unreleased
 
+### Document IR (B1 of `PLAN-BACKEND.md`)
 - The block-level document IR (stage B1a of `docs/PLAN-BACKEND.md`): `src/ir.rs`
   lowers `md::blocks()` to one `Block` per decision a backend takes — title,
   heading level 2/3, appendix, abstract, diagram fence, plain code fence,
@@ -17,6 +18,19 @@ are the roadmap's — history lives here now, planning in
   nodes. Inline spans are still raw text (B1b). Output is byte-identical: the
   showcase golden, the port fixtures, the review fixture and `examples/regen`
   do not move.
+
+### Host API (B0 of `PLAN-BACKEND.md`)
+- `markdown_to_pdf` (`src/export.rs`, re-exported at the crate root) turns
+  manuscript text, `ikat.toml` text and a `BuildSpec` into `ExportOutput { pdf,
+  tex, notes }` without a file on disk outside a temp work dir ikat makes and
+  removes: `.bib` text becomes `refs.bib` (or the spec's `bib_name`) with its
+  keys as the citation filter, `(relative path, bytes)` assets are written so
+  local figures resolve, and the compile is the CLI's own
+  `compile::compile_pdf` for `pdflatex` | `tectonic` | `texres`. An asset path
+  that is absolute or contains `..` is refused by name, and a failed compile
+  keeps the work dir, naming it and the tail of the engine log in
+  `ExportError::Compile`. No Python binding yet; existing outputs are
+  unchanged.
 
 ## v0.22.0 — layout: the page you have
 

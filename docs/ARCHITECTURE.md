@@ -590,6 +590,24 @@ attacker-influenced directories (CWE-427). `scripts/fetch_pdfium.py` pins one
 library and `pdfium-LICENSE` inside `python/ikat/`, release archives carry them
 next to `ikat(.exe)`.
 
+### 3.8 `export.rs` — Markdown to PDF bytes in memory (B0)
+
+The host entry point of `docs/PLAN-BACKEND.md`: `markdown_to_pdf(ExportInput)`
+takes the manuscript and `ikat.toml` as text, a `BuildSpec`, optional `.bib`
+text and a list of `(relative path, bytes)` assets, and returns
+`ExportOutput { pdf, tex, notes }`. It is the CLI's build flow
+(`cmd_build`) with the file paths replaced by a work dir it makes itself:
+the assets are written there, `bib` becomes `refs.bib` (or the spec's
+`bib_name`) with its keys as the citation filter, an empty `spec.figure_dir`
+points at that directory so local figures resolve, the weave is
+`document::build_document`, and the compile is `compile::compile_pdf` with the
+caller's engine (`pdflatex` | `tectonic` | `texres`). Always compiled — no
+feature gate, no new crate — so a host gets it from a plain `cargo build`.
+Asset paths are refused if they are absolute or contain `..`, because a host
+must not be able to write outside the directory ikat made, and a failed
+compile keeps the work dir and carries its path plus the tail of the engine
+log in `ExportError::Compile`; a successful build removes it.
+
 ## 4. The Python layer (`python/ikat/`) — a binding
 
 1,002 lines (from 2,611 at the 0.13.7 basis), and none of them decide

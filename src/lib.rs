@@ -25,6 +25,10 @@ mod config;
 mod doc;
 mod document;
 mod error;
+/// The in-memory host API (stage B0 of `docs/PLAN-BACKEND.md`):
+/// Markdown + TOML + a spec in, PDF bytes out, over a temp work dir.
+/// Always compiled — no feature gate, no TeX-only dependency.
+mod export;
 // Stage B1a: the block-level document IR. One backend-neutral block
 // per decision a backend takes, lowered from `md` and walked by the
 // LaTeX emitter in `doc`.
@@ -68,6 +72,10 @@ mod texenv;
 /// is its PyO3 name. The spec and result are the same Rust models the
 /// `#[pyclass]` layer wraps.
 pub use document::build_paths;
+/// The host API (stage B0): one call from manuscript text to PDF bytes.
+/// `markdown_to_pdf` is the entry point; the input/output/error types are
+/// public so a host can build them without importing a submodule.
+pub use export::{markdown_to_pdf, ExportError, ExportInput, ExportOutput};
 pub use model::{BuildResult, BuildSpec, DiagramEntry};
 
 /// Rendered error helper: the Display string crosses the boundary and
