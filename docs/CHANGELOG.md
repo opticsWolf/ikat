@@ -7,6 +7,17 @@ per released version. Phase/milestone names (M-x.y, Phases A–H)
 are the roadmap's — history lives here now, planning in
 `ROADMAP.md`.
 
+## Unreleased
+
+- The block-level document IR (stage B1a of `docs/PLAN-BACKEND.md`): `src/ir.rs`
+  lowers `md::blocks()` to one `Block` per decision a backend takes — title,
+  heading level 2/3, appendix, abstract, diagram fence, plain code fence,
+  `%% table` directive, table, paragraph, display math, host-verified figure —
+  and `doc::convert()` is now that lowering plus `emit_latex()`, a walk over the
+  nodes. Inline spans are still raw text (B1b). Output is byte-identical: the
+  showcase golden, the port fixtures, the review fixture and `examples/regen`
+  do not move.
+
 ## v0.22.0 — layout: the page you have
 
 The stages of `docs/PLAN-LAYOUT.md` (L1a, L1b, L2, L3), pinned end to end by

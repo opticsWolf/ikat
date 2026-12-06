@@ -25,6 +25,10 @@ mod config;
 mod doc;
 mod document;
 mod error;
+// Stage B1a: the block-level document IR. One backend-neutral block
+// per decision a backend takes, lowered from `md` and walked by the
+// LaTeX emitter in `doc`.
+mod ir;
 mod md;
 mod emit;
 mod esc;

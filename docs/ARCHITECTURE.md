@@ -96,8 +96,9 @@ figures and the demo.
 
 **Document path** (`document.build_document` / `build_from_paths`,
 used by `ikat build`, the showcase `build.py`, and the retired
-paper builder): markdown + toml + `BuildSpec` → Rust `convert()`,
-which returns a 5-tuple — woven body, document title (the H1),
+paper builder): markdown + toml + `BuildSpec` → `ir::lower()`
+(one `Block` per document decision) → `doc::convert()`'s LaTeX
+emitter, which returns a 5-tuple — woven body, document title (the H1),
 diagram count, table count, and `FloatNeeds` (which of
 `float`/`placeins`/`dblfloatfix`/`graphicx` the body provably
 requires). Python then wraps the body: generated preamble, or a
@@ -373,7 +374,7 @@ dump. Filesystem rule holds: Rust parses strings, Python
 The emitters are untouched; the loader converts into their
 argument structs.
 
-### 3.3 `table.rs`, `esc.rs`, `doc.rs` — the paper path
+### 3.3 `table.rs`, `esc.rs`, `ir.rs`, `doc.rs` — the paper path
 
 - `table.rs`: pipe tables → `tabularx` with per-table column
   specs (the appendix `Xcl` style), caption registry, TABLE
@@ -406,8 +407,21 @@ argument structs.
   passes through untouched), code/emphasis spans, IEEE section-
   number stripping. Custom and kept even if the block parser ever
   moves to pulldown-cmark — escaping is orthogonal to splitting.
-- `doc.rs`: `convert()`, the document assembler. Walks the line
-  stream, dispatches fences/tables/citations/paragraphs, threads
+- `ir.rs` (stage B1a of `docs/PLAN-BACKEND.md`): the block-level
+  document IR, one `Block` per decision a backend has to take —
+  title, heading level 2/3, appendix, abstract, diagram fence,
+  plain code fence, `%% table` directive, table, paragraph, display
+  math, host-verified figure — each with its original manuscript
+  line. `lower()` maps `md::blocks()` onto it and does nothing
+  else: attrs parsing, registry pairing, the math/unicode gates
+  and inline rendering stay in the emitter, so every error and
+  note fires in manuscript order with its old message. The one
+  rewrite it owns is the local-figure split, moved here together
+  with its once-per-target host verdict. Inline spans are B1b;
+  paragraphs still carry their raw lines.
+- `doc.rs`: `convert()`, the document assembler. Lowers the
+  manuscript to `ir` nodes, walks them (`emit_latex`), dispatches
+  fences/tables/citations/paragraphs, threads
   `FloatNeeds` upward, enforces the citation keyset (a dangling
   key fails the build instead of printing raw). Whole-paragraph
   `$$...$$` display math (M7.8) emits `\[...\]`, widening to a
@@ -493,7 +507,7 @@ at parse time, not at TeX time.
   reference definitions (the stream would swallow them silently).
   Paragraphs break only on blank lines (line arithmetic, never
   newline counting — spans swallow newlines); consecutive `Para`
-  blocks are blank-separated by construction, so `convert()`
+  blocks are blank-separated by construction, so the emitter
   flushes between them (the one consumption bug the golden test
   caught mid-switch).
 - `md_spike.rs`: the frozen hand-scanner oracle beside a thin

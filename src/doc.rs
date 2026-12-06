@@ -2,20 +2,20 @@
 //! paragraphs, abstract, appendix, preamble. Byte-parity with the
 //! paper build's `convert()` + `main()` is the contract.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::config::{CaptionPos, Config, FloatNeeds, Pos, Span};
 use crate::error::Error;
 use crate::esc::inline;
+use crate::ir::Block;
 use crate::mathwidth::display_math_width_cm;
-use crate::md::MdKind;
 use crate::mermaid::flowchart_to_tikz_impl;
 use crate::table::{table_block, TableFit};
 
 /// The data model lives in `crate::model` — one serde schema with a
 /// `#[pyclass]` face — and is re-exported here so the weaving code keeps
 /// its short `doc::BuildSpec` paths.
-pub use crate::model::{BuildResult, BuildSpec, LocalFigure};
+pub use crate::model::{BuildResult, BuildSpec};
 
 /// Render a validated width against a span width: fractions scale
 /// it (`0.8` of `\columnwidth`), anything else passes through.
@@ -825,15 +825,31 @@ fn render_footnotes(
     Ok(out)
 }
 
+/// Weave a manuscript into a LaTeX body: lower it to IR blocks, then
+/// emit each one. Two stages, one order — every error and note fires
+/// where it fired when the emitter walked the manuscript itself, which
+/// is what the byte-identical gate (the showcase golden, the port
+/// fixtures, the review fixture) pins.
 pub fn convert(
     lines: &[String],
     spec: &BuildSpec,
     cfg: &Config,
 ) -> Result<(String, String, usize, usize, FloatNeeds, Vec<String>), crate::error::Error> {
-    use crate::error::Error;
     // Compat channel: every public entry starts clean (the emitters
     // record into thread-local tallies; drained below).
     crate::notes::clear();
+    // The manuscript is one source for the offset-based splitter; the
+    // IR is lowered once and the emitter below is a pure walk over it.
+    let nodes = crate::ir::lower(&lines.join("\n"), spec)?;
+    emit_latex(&nodes, spec, cfg)
+}
+
+/// The LaTeX emitter: one arm per `ir::Block`, in document order.
+fn emit_latex(
+    nodes: &[crate::ir::Node],
+    spec: &BuildSpec,
+    cfg: &Config,
+) -> Result<(String, String, usize, usize, FloatNeeds, Vec<String>), crate::error::Error> {
     let keys = if spec.bib_keys.is_empty() { None } else { Some(&*spec.bib_keys) };
     let mut out: Vec<String> = Vec::new();
     let mut needs = FloatNeeds::none();
@@ -862,216 +878,138 @@ pub fn convert(
         Ok(())
     };
 
-    // E.1 (M5.4): the line walk is gone — `crate::md::blocks()`
-    // owns boundaries (pulldown-cmark) with raw-slice content, and
-    // every arm below is the old branch body verbatim on the same
-    // inputs. `lines` is rejoined because offsets need one source.
-    let md_text = lines.join("\n");
-    let mut blocks: Vec<crate::md::MdBlock> = Vec::new();
-    // Compat (0.13.4): split host-verified `![alt](target)` images
-    // out of paragraph lines into `LocalFigure` blocks (real
-    // floats); unverified targets keep the alt-text path in
-    // `inline()`, with the host's verdict noted once per target.
-    if spec.local_figures.is_empty() {
-        blocks = crate::md::blocks(&md_text)?;
-    } else {
-        let figs: HashMap<&str, &LocalFigure> =
-            spec.local_figures.iter().map(|f| (f.target.as_str(), f)).collect();
-        let mut noted: HashSet<String> = HashSet::new();
-        for b in crate::md::blocks(&md_text)? {
-            let bl = b.line;
-            match b.kind {
-                MdKind::Para(ls) => {
-                    let mut run: Vec<String> = Vec::new();
-                    let mut segs: Vec<crate::md::MdBlock> = Vec::new();
-                    for l in &ls {
-                        let mut pos = 0usize;
-                        let mut split = false;
-                        for cap in crate::esc::image_re().captures_iter(l) {
-                            let m = cap.get(0).unwrap();
-                            let (alt, tgt) = (cap[1].to_string(), cap[2].to_string());
-                            match figs.get(tgt.as_str()) {
-                                Some(f) if f.embed => {
-                                    if pos < m.start() {
-                                        run.push(l[pos..m.start()].to_string());
-                                    }
-                                    if !run.is_empty() {
-                                        segs.push(crate::md::MdBlock {
-                                            line: bl,
-                                            kind: MdKind::Para(std::mem::take(&mut run)),
-                                        });
-                                    }
-                                    segs.push(crate::md::MdBlock {
-                                        line: bl,
-                                        kind: MdKind::LocalFigure {
-                                            alt,
-                                            path: f.path.clone(),
-                                            page: f.page,
-                                            line: bl,
-                                            target: tgt,
-                                        },
-                                    });
-                                    pos = m.end();
-                                    split = true;
-                                }
-                                Some(f) => {
-                                    if noted.insert(tgt.clone()) {
-                                        crate::notes::push(f.note.clone());
-                                    }
-                                }
-                                None => {}
-                            }
-                        }
-                        if split {
-                            if pos < l.len() {
-                                run.push(l[pos..].to_string());
-                            }
-                        } else {
-                            run.push(l.clone());
-                        }
-                    }
-                    if !run.is_empty() {
-                        segs.push(crate::md::MdBlock {
-                            line: bl,
-                            kind: MdKind::Para(std::mem::take(&mut run)),
-                        });
-                    }
-                    blocks.extend(segs);
-                }
-                _ => blocks.push(b),
-            }
-        }
-    }
-    for b in blocks {
-        let line = b.line;
-        match b.kind {
-            MdKind::Fence { info: s, body: fence_body } => {
+    for node in nodes {
+        let line = node.line;
+        match &node.block {
+            Block::Diagram { info: s, body: fence_body } => {
                 flush(&mut out, &mut para, para_line)?;
-                if s.contains("mermaid") {
-                    if diagram_idx >= spec.diagrams.len() {
-                        return Err(Error::new(format!("mermaid fence #{diagram_idx} has no registry entry"), line, s.clone()));
-                    }
-                    let entry = &spec.diagrams[diagram_idx];
-                    let (attrs, inline_flag) = parse_attrs(
-                        fence_attr_str(&s),
-                        &format!("mermaid fence #{diagram_idx}"),
-                        line,
-                    )?;
-                    let mode = if inline_flag || s.contains("{inline}") {
-                        "inline"
-                    } else {
-                        entry.mode.as_str()
-                    };
-                    let kind = if mode == "inline" { "diagram" } else { "picture" };
-                    let mut span = attrs.span.unwrap_or_else(|| cfg.spans.for_kind(kind));
-                    let mut pos = attrs.pos.unwrap_or(cfg.floats.pos_default);
-                    let mut width = attrs.width.clone();
-                    let body = if mode == "inline" {
-                        // The width the weaver is about to place the
-                        // diagram in: L1b wraps long labels to it before
-                        // the picture is measured, so the span/pos/width
-                        // decision below reads the picture it emits.
-                        let target = cfg.layout.auto_adapt.then(|| match span {
-                            Span::Wide => cfg.layout.textwidth_cm,
-                            Span::Column => cfg.layout.column_cm,
-                        });
-                        flowchart_to_tikz_impl(&fence_body, line + 1, target, &mut notes).map_err(|e| Error {
-                            msg: format!("mermaid fence #{diagram_idx}: {}", e.msg),
-                            ..e
-                        })?
-                    } else {
-                        format!("{}{}", entry.path_prefix, entry.key)
-                    };
-                    // Figure auto-adapt: measured geometry fills
-                    // un-set attrs (explicit attrs always win; each
-                    // applied decision reports with its reason).
-                    // Picture mode keeps hand span/pos (external size
-                    // unknown at weave time) — only the height cap
-                    // applies, inside figure_block.
-                    if cfg.layout.auto_adapt && mode == "inline" {
-                        if let Some((w1, h1, floor)) = crate::autolayout::measure_tikz(&body) {
-                            let lead = diagram_idx == 0 && table_idx == 0;
-                            // `span` here is already the effective span
-                            // (fence attr, else the kind default): a
-                            // `wide` diagram keeps its span unless it
-                            // fits a column anyway (I-03).
-                            let declared_wide = span == Span::Wide;
-                            let (s_span, s_pos, s_width, reason) =
-                                crate::autolayout::suggest_for(
-                                    &cfg.layout,
-                                    "diagram",
-                                    w1,
-                                    h1,
-                                    if span == Span::Wide { "wide" } else { "column" },
-                                    crate::autolayout::pos_str(&pos),
-                                    lead,
-                                    floor,
-                                    declared_wide,
-                                );
-                            let new_span =
-                                if s_span == "column" { Span::Column } else { Span::Wide };
-                            let new_pos = match s_pos.as_str() {
-                                "top" => Pos::Top,
-                                "bottom" => Pos::Bottom,
-                                "both" => Pos::Both,
-                                "page" => Pos::Page,
-                                "here" => Pos::Here,
-                                "force" => Pos::Force,
-                                _ => pos,
-                            };
-                            let mut changed = false;
-                            if attrs.span.is_none() && new_span != span {
-                                span = new_span;
+                if diagram_idx >= spec.diagrams.len() {
+                    return Err(Error::new(format!("mermaid fence #{diagram_idx} has no registry entry"), line, s.clone()));
+                }
+                let entry = &spec.diagrams[diagram_idx];
+                let (attrs, inline_flag) = parse_attrs(
+                    fence_attr_str(s),
+                    &format!("mermaid fence #{diagram_idx}"),
+                    line,
+                )?;
+                let mode = if inline_flag || s.contains("{inline}") {
+                    "inline"
+                } else {
+                    entry.mode.as_str()
+                };
+                let kind = if mode == "inline" { "diagram" } else { "picture" };
+                let mut span = attrs.span.unwrap_or_else(|| cfg.spans.for_kind(kind));
+                let mut pos = attrs.pos.unwrap_or(cfg.floats.pos_default);
+                let mut width = attrs.width.clone();
+                let body = if mode == "inline" {
+                    // The width the weaver is about to place the
+                    // diagram in: L1b wraps long labels to it before
+                    // the picture is measured, so the span/pos/width
+                    // decision below reads the picture it emits.
+                    let target = cfg.layout.auto_adapt.then(|| match span {
+                        Span::Wide => cfg.layout.textwidth_cm,
+                        Span::Column => cfg.layout.column_cm,
+                    });
+                    flowchart_to_tikz_impl(&fence_body, line + 1, target, &mut notes).map_err(|e| Error {
+                        msg: format!("mermaid fence #{diagram_idx}: {}", e.msg),
+                        ..e
+                    })?
+                } else {
+                    format!("{}{}", entry.path_prefix, entry.key)
+                };
+                // Figure auto-adapt: measured geometry fills
+                // un-set attrs (explicit attrs always win; each
+                // applied decision reports with its reason).
+                // Picture mode keeps hand span/pos (external size
+                // unknown at weave time) — only the height cap
+                // applies, inside figure_block.
+                if cfg.layout.auto_adapt && mode == "inline" {
+                    if let Some((w1, h1, floor)) = crate::autolayout::measure_tikz(&body) {
+                        let lead = diagram_idx == 0 && table_idx == 0;
+                        // `span` here is already the effective span
+                        // (fence attr, else the kind default): a
+                        // `wide` diagram keeps its span unless it
+                        // fits a column anyway (I-03).
+                        let declared_wide = span == Span::Wide;
+                        let (s_span, s_pos, s_width, reason) =
+                            crate::autolayout::suggest_for(
+                                &cfg.layout,
+                                "diagram",
+                                w1,
+                                h1,
+                                if span == Span::Wide { "wide" } else { "column" },
+                                crate::autolayout::pos_str(&pos),
+                                lead,
+                                floor,
+                                declared_wide,
+                            );
+                        let new_span =
+                            if s_span == "column" { Span::Column } else { Span::Wide };
+                        let new_pos = match s_pos.as_str() {
+                            "top" => Pos::Top,
+                            "bottom" => Pos::Bottom,
+                            "both" => Pos::Both,
+                            "page" => Pos::Page,
+                            "here" => Pos::Here,
+                            "force" => Pos::Force,
+                            _ => pos,
+                        };
+                        let mut changed = false;
+                        if attrs.span.is_none() && new_span != span {
+                            span = new_span;
+                            changed = true;
+                        }
+                        if attrs.pos.is_none() && new_pos != pos {
+                            pos = new_pos;
+                            changed = true;
+                        }
+                        if attrs.width.is_none() {
+                            if let Some(w) = s_width {
+                                width = Some(format!("{w:.2}"));
                                 changed = true;
-                            }
-                            if attrs.pos.is_none() && new_pos != pos {
-                                pos = new_pos;
-                                changed = true;
-                            }
-                            if attrs.width.is_none() {
-                                if let Some(w) = s_width {
-                                    width = Some(format!("{w:.2}"));
-                                    changed = true;
-                                }
-                            }
-                            if changed {
-                                notes.push(format!("mermaid fence #{diagram_idx}: {reason}"));
                             }
                         }
+                        if changed {
+                            notes.push(format!("mermaid fence #{diagram_idx}: {reason}"));
+                        }
                     }
-                    let caption_bottom =
-                        attrs.captionpos.map(|c| c == CaptionPos::Bottom).unwrap_or(true);
-                    // Picture cap for unbounded external layout
-                    // output (plots pass None: bounded axes, author
-                    // widths — the guard would only add noise).
-                    let cap = (mode != "inline" && cfg.layout.auto_adapt)
-                        .then(|| cfg.floats.figure_max_height.as_str());
-                    let (fig, n) = figure_block(
-                        &body,
-                        &inline(&entry.caption, keys, line)?,
-                        &format!("fig:{}", entry.key),
-                        span,
-                        pos,
-                        width.as_deref(),
-                        caption_bottom,
-                        &mut notes,
-                        cap,
-                        0,
-                    )
-                    .map_err(|e| Error::new(format!("mermaid fence #{diagram_idx}: {e}"), line, s.clone()))?;
-                    needs.add(n);
-                    out.push(fig + "\n");
-                    diagram_idx += 1;
                 }
-                // Non-mermaid fences: skipped silently, exactly as
-                // the hand scanner skipped them.
+                let caption_bottom =
+                    attrs.captionpos.map(|c| c == CaptionPos::Bottom).unwrap_or(true);
+                // Picture cap for unbounded external layout
+                // output (plots pass None: bounded axes, author
+                // widths — the guard would only add noise).
+                let cap = (mode != "inline" && cfg.layout.auto_adapt)
+                    .then(|| cfg.floats.figure_max_height.as_str());
+                let (fig, n) = figure_block(
+                    &body,
+                    &inline(&entry.caption, keys, line)?,
+                    &format!("fig:{}", entry.key),
+                    span,
+                    pos,
+                    width.as_deref(),
+                    caption_bottom,
+                    &mut notes,
+                    cap,
+                    0,
+                )
+                .map_err(|e| Error::new(format!("mermaid fence #{diagram_idx}: {e}"), line, s.clone()))?;
+                needs.add(n);
+                out.push(fig + "\n");
+                diagram_idx += 1;
             }
-            MdKind::Directive(a) => {
+            // Non-mermaid fences: skipped silently, exactly as the
+            // hand scanner skipped them. The flush above still applies:
+            // a fence ends a pending paragraph whether it draws or not.
+            Block::Code { .. } => {
+                flush(&mut out, &mut para, para_line)?;
+            }
+            Block::TableAttrs(a) => {
                 // Same stash rule, parsed with the same `table #N`
                 // context; the Table arm below takes it. (A
                 // dangling `%% table` never becomes a Directive —
                 // the pre-pass leaves it as paragraph text.)
-                let (attrs, _) = parse_attrs(&a, &format!("table #{table_idx}"), line)?;
+                let (attrs, _) = parse_attrs(a, &format!("table #{table_idx}"), line)?;
                 if attrs.span.is_some()
                     || attrs.pos.is_some()
                     || attrs.width.is_some()
@@ -1080,7 +1018,7 @@ pub fn convert(
                     pending_table = Some(attrs);
                 }
             }
-            MdKind::Table(rows) => {
+            Block::Table { rows } => {
                 flush(&mut out, &mut para, para_line)?;
                 // Compat (0.13.3): tables without a registry caption
                 // take an automatic `Table N` instead of failing
@@ -1120,7 +1058,7 @@ pub fn convert(
                     span_steps: cfg.tables.span_steps,
                 };
                 let (tab, n) = table_block(
-                    &rows,
+                    rows,
                     caption,
                     keys,
                     spec.table_specs.get(&table_idx.to_string()).map(String::as_str),
@@ -1143,16 +1081,16 @@ pub fn convert(
                 out.push(tab + "\n");
                 table_idx += 1;
             }
-            MdKind::Appendix => {
+            Block::Appendix => {
                 flush(&mut out, &mut para, para_line)?;
                 out.push("\\appendix\n\\section{Claim-to-decision map}\n".to_string());
             }
-            MdKind::Abstract => {
+            Block::Abstract => {
                 flush(&mut out, &mut para, para_line)?;
                 out.push("\\begin{abstract}\n".to_string());
                 in_abstract = true;
             }
-            MdKind::H2(h) => {
+            Block::Heading { level: 2, text: h } => {
                 flush(&mut out, &mut para, para_line)?;
                 if in_abstract {
                     out.push("\\end{abstract}\n".to_string());
@@ -1168,7 +1106,7 @@ pub fn convert(
                 }
                 out.push(format!("\\section{{{}}}\n", inline(&head, keys, line)?));
             }
-            MdKind::H3(h) => {
+            Block::Heading { level: 3, text: h } => {
                 flush(&mut out, &mut para, para_line)?;
                 let head = strip_section_number(&h);
                 if cfg.floats.barrier_sections {
@@ -1180,10 +1118,13 @@ pub fn convert(
                 }
                 out.push(format!("\\subsection{{{}}}\n", inline(&head, keys, line)?));
             }
-            MdKind::Title(t) => {
+            // The Markdown subset has no H4+ (`md.rs` keeps those as
+            // paragraph text), so lowering only ever produces 2 and 3.
+            Block::Heading { level, .. } => unreachable!("ir: heading level {level}"),
+            Block::Title(t) => {
                 title = inline(&t, keys, line)?;
             }
-            MdKind::LocalFigure { alt, path, page, line: fline, target } => {
+            Block::Figure { alt, path, page, target } => {
                 flush(&mut out, &mut para, para_line)?;
                 // Local-figure policy (0.13.4): caption from alt-text
                 // (numbered fallback, same rule as tables); label
@@ -1201,13 +1142,13 @@ pub fn convert(
                 let caption = if alt.trim().is_empty() {
                     format!("Figure {local_idx}")
                 } else {
-                    inline(&alt, keys, fline)?
+                    inline(alt, keys, line)?
                 };
                 let span = cfg.spans.for_kind("picture");
                 let pos = cfg.floats.pos_default;
                 let cap = cfg.floats.figure_max_height.as_str();
                 let (fig, n) = figure_block(
-                    &path,
+                    path,
                     &caption,
                     &format!("fig:{key}"),
                     span,
@@ -1216,28 +1157,30 @@ pub fn convert(
                     true,
                     &mut notes,
                     Some(cap),
-                    page,
+                    *page,
                 )
-                .map_err(|e| Error::new(format!("local figure {target}: {e}"), fline, path.clone()))?;
+                .map_err(|e| Error::new(format!("local figure {target}: {e}"), line, path.clone()))?;
                 needs.add(n);
                 out.push(fig);
                 crate::notes::push(format!(
                     "local figure '{target}' embedded from {path} (caption '{caption}')"
                 ));
             }
-            MdKind::Para(ls) => {
-                // Consecutive Para blocks are always blank-separated
-                // (`blocks()` splits there), so a pending para must
-                // flush first — the old scanner flushed on the blank
-                // line itself. Lines WITHIN one block join safely.
+            Block::Paragraph { lines: ls } => {
+                // Consecutive `Paragraph` nodes are blank-separated by
+                // construction (`md::blocks()` splits there, and the
+                // figure split keeps a `Figure` between its pieces), so
+                // a pending para must flush first — the old scanner
+                // flushed on the blank line itself. Lines WITHIN one
+                // block join safely.
                 if !para.is_empty() {
                     flush(&mut out, &mut para, para_line)?;
                 }
                 // The block's line is its first fed line's original.
                 para_line = line;
-                para.extend(ls);
+                para.extend(ls.iter().cloned());
             }
-            MdKind::DisplayMath(t) => {
+            Block::DisplayMath(t) => {
                 // M7.8 honest math: structured spans break at
                 // relations inside the column; a span wider than the
                 // column takes a full-width `strip` (cuted) instead
@@ -1632,7 +1575,7 @@ pub fn build_document(md_text: &str, toml_src: &str, spec: &BuildSpec) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::DiagramEntry;
+    use crate::model::{DiagramEntry, LocalFigure};
 
     fn spec() -> BuildSpec {
         BuildSpec {
