@@ -307,7 +307,7 @@ fn preamble(spec: &BuildSpec) -> Result<String, Error> {
         ));
     }
     Ok("\
-#set page(paper: \"us-letter\", margin: (x: 1in, y: 0.9in))
+#set page(paper: \"us-letter\", margin: (x: 1in, y: 0.9in), numbering: \"1\")
 #set text(font: \"Libertinus Serif\", size: 10pt, lang: \"en\", region: \"us\")
 #set par(justify: true, leading: 0.6em)
 #set heading(numbering: \"1.1\")
@@ -467,7 +467,25 @@ fn inline_markup(
     let spans = parse(text, keys, line)?;
     let mut cited = false;
     let body = render_spans(&spans, Mode::Text, line, &mut cited)?;
-    Ok((body, cited))
+    Ok((guard_enum_marker(body), cited))
+}
+
+/// Keep a leading `1.` a number, not a Typst numbered list.
+///
+/// `escape_markup` handles every markup *character*, but Typst's enum
+/// marker is digits plus `.` at the start of a line, and `.` must stay
+/// unescaped everywhere else. Every run this module emits starts a line
+/// (a paragraph, a heading after `= `, a cell or caption inside `[...]`,
+/// where markup mode starts afresh), so the marker is checked here once:
+/// `1. Generate ...` set as a list item was the review's finding on the
+/// simple fixture, where the LaTeX path prints the text as written.
+fn guard_enum_marker(body: String) -> String {
+    let digits = body.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 && body.as_bytes().get(digits) == Some(&b'.') {
+        format!("{}\\{}", &body[..digits], &body[digits..])
+    } else {
+        body
+    }
 }
 
 /// Which escaper a `Text` run under this span gets. Same three-way split as
@@ -907,6 +925,16 @@ mod tests {
 
     fn markup(s: &str) -> String {
         inline_markup(s, None, 1).unwrap().0
+    }
+
+    #[test]
+    fn a_leading_number_with_a_dot_is_not_a_list_item() {
+        crate::notes::clear();
+        assert_eq!(markup("1. Generate the input."), "1\\. Generate the input.");
+        assert_eq!(markup("12. Twelve"), "12\\. Twelve");
+        // Only the line start is a marker; a dot later on is prose.
+        assert_eq!(markup("Step 1. then 2."), "Step 1. then 2.");
+        assert_eq!(markup("3.5 percent"), "3\\.5 percent");
     }
 
     fn spec() -> BuildSpec {
